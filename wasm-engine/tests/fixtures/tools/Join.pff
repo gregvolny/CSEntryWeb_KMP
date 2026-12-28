@@ -1,0 +1,16 @@
+[Run Information]
+Version=CSPro 8.1
+AppType=Concatenate
+Description=Join two files
+
+[Files]
+InputData=.\first.dat
+InputData=.\second.dat
+OutputData=.\joined.dat
+Listing=.\Join.lst
+
+[Parameters]
+ConcatenateMethod=Text
+ViewListing=Always
+ViewResults=Yes
+OnExit=.\JoinAgain.pff

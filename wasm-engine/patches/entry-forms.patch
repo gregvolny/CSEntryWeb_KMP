@@ -1,0 +1,379 @@
+diff --git a/cspro/engine/Entifaz.cpp b/cspro/engine/Entifaz.cpp
+index dd49854..3e658cc 100644
+--- a/cspro/engine/Entifaz.cpp
++++ b/cspro/engine/Entifaz.cpp
+@@ -704,7 +704,13 @@ bool CEntryIFaz::C_SetStopNode(int iNode)
+ DEFLD* CEntryIFaz::C_EndGroup( bool bPostProc ) {
+     ASSERT( m_bExentryStarted );
+     if( !m_bExentryStarted ) return NULL; // RHF Mar 15, 2001
++#ifdef WASM
++    // CSEntry for the web: the request always goes to the driver, so that the page can also end a
++    // roster or a group in a system controlled application; logic decides whether the group can be left
++    bool    bCanUseEnd  = true;
++#else
+     bool    bCanUseEnd  = m_pEngineSettings->IsPathOff();
++#endif
+ 
+     // BUCEN
+     // setup source of movement
+diff --git a/cspro/zEntryO/CoreEntryEngineInterface.cpp b/cspro/zEntryO/CoreEntryEngineInterface.cpp
+index 891a75e..f139953 100644
+--- a/cspro/zEntryO/CoreEntryEngineInterface.cpp
++++ b/cspro/zEntryO/CoreEntryEngineInterface.cpp
+@@ -5,8 +5,10 @@
+ #include "CoreEntryPageField.h"
+ #include "CaseTreeBuilder.h"
+ #include <zPlatformO/PortableMFC.h>
++#include <zToolsO/NewlineSubstitutor.h>
+ #include <zToolsO/Serializer.h>
+ #include <zToolsO/Tools.h>
++#include <zToolsO/VarFuncs.h>
+ #include <zUtilO/CommonStore.h>
+ #include <zUtilO/ExecutionStack.h>
+ #include <zUtilO/MemoryHelpers.h>
+@@ -173,6 +175,7 @@ CoreEntryPage* CoreEntryEngineInterface::ProcessFieldPostMovement(CDEField* pFie
+ 
+     if( pField != nullptr )
+     {
++#ifndef WASM // CSEntry for the web shows the whole block but keeps the field that was reached as the current one
+         // if the field is on a block that should be displayed together, reenter
+         // the first (not skipped over) field on the block, or in operator-controlled
+         // mode, the first valid field
+@@ -215,6 +218,7 @@ CoreEntryPage* CoreEntryEngineInterface::ProcessFieldPostMovement(CDEField* pFie
+                 return ProcessFieldPostMovement(first_field_in_block);
+             }
+         }
++#endif
+ 
+         // create the entry page
+         m_currentEntryPage = new CoreEntryPage(this, pField);
+@@ -224,6 +228,184 @@ CoreEntryPage* CoreEntryEngineInterface::ProcessFieldPostMovement(CDEField* pFie
+ }
+ 
+ 
++#ifdef WASM
++
++// CSEntry for the web shows forms as the Windows CSEntry does, with one current field, so the group is
++// ended from that field: the postproc always runs (the value typed may not be in the page yet), an
++// occurrence without data is deleted, and the driver is moved to the occurrence that is left
++CoreEntryPage* CoreEntryEngineInterface::EndGroup()
++{
++    if( m_currentEntryPage == nullptr )
++    {
++        CDEField* pField = (CDEField*)m_pRunAplEntry->EndGroup(false);
++        return ProcessFieldPostMovement(pField);
++    }
++
++    for( const CoreEntryPageField& page_field : m_currentEntryPage->GetPageFields() )
++    {
++        const CDEField* page_field_field = page_field.GetField();
++        const CDictItem* page_field_item = ( page_field_field != nullptr ) ? page_field_field->GetDictItem() : nullptr;
++        const CDictRecord* page_field_record = ( page_field_item != nullptr ) ? page_field_item->GetRecord() : nullptr;
++
++        // don't endgroup if the field is an ID item
++        if( page_field_record != nullptr && page_field_record->GetSonNumber() == COMMON )
++            return m_currentEntryPage;
++    }
++
++    bool bRunPostProc = true;
++
++    CDEField* pCurrentField = m_currentEntryPage->GetField();
++    CDEGroup* pParentGroup = ( pCurrentField != nullptr ) ? pCurrentField->GetParent() : nullptr;
++
++    // in add mode on rosters with sequential fields, check that a non-sequential value
++    // is filled in on the current occurrence; if not, delete the occurrence
++    if( pParentGroup != nullptr && m_pRunAplEntry->InAddMode() && pParentGroup->GetMaxLoopOccs() > 1 )
++    {
++        int iCurOccurrence = pParentGroup->GetCurOccurrence();
++        bool bOccurrenceHasData = false;
++
++        for( int i = 0; !bOccurrenceHasData && i < pParentGroup->GetNumItems(); i++ )
++        {
++            CDEItemBase* pRosterItemBase = pParentGroup->GetItem(i);
++
++            // a group also holds blocks and texts
++            if( pRosterItemBase == nullptr || pRosterItemBase->GetFormItemType() != CDEFormBase::Field )
++                continue;
++
++            CDEField* pRosterField = (CDEField*)pRosterItemBase;
++            const CDictItem* pRosterItem = pRosterField->GetDictItem();
++
++            if( pRosterItem != nullptr && !pRosterField->IsSequential() )
++            {
++                CString csValue = m_pRunAplEntry->GetVal(pRosterItem->GetSymbol(), iCurOccurrence);
++
++                for( int j = 0; !bOccurrenceHasData && j < csValue.GetLength(); j++ )
++                    bOccurrenceHasData = ( csValue[j] != _T(' ') );
++            }
++        }
++
++        if( !bOccurrenceHasData )
++        {
++            // With the path off the empty occurrence is deleted, as on the other platforms, which leaves
++            // the driver on the occurrence before it. With the path on, ending the group from there
++            // would take that occurrence off the path and its data would not be saved, so the group is
++            // ended from the empty occurrence, as logic does with endgroup.
++            if( !IsSystemControlled() )
++                DeleteOcc();
++
++            bRunPostProc = false;
++        }
++    }
++
++    // the postproc runs for the occurrence of the current field, so the driver has to be on it
++    if( bRunPostProc && pCurrentField != nullptr && pCurrentField->GetRuntimeOccurrence() > 0 )
++        m_pRunAplEntry->MoveToField(pCurrentField, false);
++
++    CDEField* pField = (CDEField*)m_pRunAplEntry->EndGroup(bRunPostProc);
++
++    return ProcessFieldPostMovement(pField);
++}
++
++
++std::optional<double> CoreEntryEngineInterface::GetTypedNumber(const std::wstring& text)
++{
++    if( SO::IsWhitespace(text) )
++        return NOTAPPL;
++
++    // the conversion also reads numbers that nobody types in a field: in base 16, without an end, or not numbers
++    if( text.find_first_of(L"xXnN") != std::wstring::npos )
++        return std::nullopt;
++
++    wchar_t* end = nullptr;
++    const double number = wcstod(text.c_str(), &end);
++
++    if( end == text.c_str() || !SO::IsWhitespace(std::wstring_view(end)) || !std::isfinite(number) )
++        return std::nullopt;
++
++    return number;
++}
++
++
++bool CoreEntryEngineInterface::NumberFitsField(const CoreEntryPageField& page_field, const double value)
++{
++    const CDEField* const field = page_field.GetField();
++    const CDictItem* const dict_item = ( field != nullptr ) ? field->GetDictItem() : nullptr;
++
++    if( dict_item == nullptr || IsSpecial(value) )
++        return true;
++
++    const std::wstring text = dvaltochar<std::wstring>(value, dict_item->GetLen(), dict_item->GetDecimal(),
++                                                       dict_item->GetZeroFill(), dict_item->GetDecChar());
++
++    return ( text.find('*') == std::wstring::npos );
++}
++
++
++CoreEntryPage* CoreEntryEngineInterface::SetFieldValueAndAdvance(const CString& value)
++{
++    if( m_currentEntryPage == nullptr )
++        return nullptr;
++
++    CDEField* pCurrentField = m_currentEntryPage->GetField();
++
++    if( pCurrentField == nullptr )
++        return nullptr;
++
++    // The text is stored by the field of the page, as a value that the page sets is. That gives it the
++    // form in which the engine keeps values: the length of the item, and a number with its digits in
++    // their places. Text given to the driver as it was typed is not read as the value typed when it is
++    // shorter than the item, and leaves the end of a longer text that the item held.
++    const std::vector<CoreEntryPageField>& page_fields = m_currentEntryPage->GetPageFields();
++    bool advance_past_block = false;
++
++    for( size_t i = 0; i < page_fields.size(); ++i )
++    {
++        if( page_fields[i].GetField() != pCurrentField )
++            continue;
++
++        CoreEntryPageField& page_field = m_currentEntryPage->GetPageField(i);
++
++        if( !page_field.IsReadOnly() )
++        {
++            if( page_field.IsNumeric() )
++            {
++                const std::optional<double> numeric_value = GetTypedNumber(CS2WS(value));
++
++                // text that is not a number, and a number that the field has no room for, is not stored,
++                // and the field stays the current one
++                if( !numeric_value.has_value() || !NumberFitsField(page_field, *numeric_value) )
++                    return m_currentEntryPage;
++
++                page_field.SetNumericValue(*numeric_value);
++            }
++
++            else
++            {
++                // lines end with \n in a text box of several lines, and any other field has spaces in their place
++                std::wstring text = SO::ToNewlineLF(CS2WS(value));
++
++                if( page_field.GetEvaluatedCaptureInfo().GetCaptureType() != CaptureType::TextBox || !page_field.IsMultiline() )
++                    NewlineSubstitutor::MakeNewlineToSpace(text);
++
++                page_field.SetAlphaValue(WS2CS(text));
++            }
++        }
++
++        // on a block that is displayed together the fields are entered one after the other,
++        // and the block is left from its last field
++        advance_past_block = ( page_fields.size() > 1 && ( i + 1 ) == page_fields.size() );
++
++        break;
++    }
++
++    // the value is in the case already, so the driver does not save the field again
++    CDEField* pField = (CDEField*)m_pRunAplEntry->NextField(FALSE, advance_past_block);
++
++    return ProcessFieldPostMovement(pField);
++}
++
++#else
++
+ CoreEntryPage* CoreEntryEngineInterface::EndGroup()
+ {
+     for( const CoreEntryPageField& page_field : m_currentEntryPage->GetPageFields() )
+@@ -272,6 +454,8 @@ CoreEntryPage* CoreEntryEngineInterface::EndGroup()
+     return ProcessFieldPostMovement(pField);
+ }
+ 
++#endif // WASM
++
+ 
+ CoreEntryPage* CoreEntryEngineInterface::EndLevel()
+ {
+@@ -1130,8 +1314,37 @@ void CoreEntryEngineInterface::ReviewNotes()
+ }
+ 
+ 
++#ifdef WASM
++namespace
++{
++    // CSEntry for the web: a page names a note by its place in the list of notes that was made last. A
++    // place that the list does not have, or whose note the case no longer has, is refused, not read.
++    // (The case that is being entered is GetCurrentCase in a source whose dictionaries have independent
++    // levels, and GetCase in a source without them; this is written once for both.)
++    template<typename DictionaryAccess>
++    void CheckListedNote(const std::vector<CoreEntryFieldNote>& field_notes, const size_t index, DictionaryAccess& dictionary_access)
++    {
++        size_t number_case_notes;
++
++        if constexpr( requires { dictionary_access.GetCurrentCase(); } )
++            number_case_notes = dictionary_access.GetCurrentCase().GetNotes().size();
++
++        else
++            number_case_notes = dictionary_access.GetCase().GetNotes().size();
++
++        if( index >= field_notes.size() || field_notes[index].case_notes_index >= number_case_notes )
++            throw CSProException("The note is not in the list of the notes of the case.");
++    }
++}
++#endif
++
++
+ void CoreEntryEngineInterface::DeleteNote(size_t index)
+ {
++#ifdef WASM
++    CheckListedNote(m_fieldNotes, index, *DIX(0));
++#endif
++
+     size_t case_notes_index = m_fieldNotes[index].case_notes_index;
+ 
+     DICX* pDicX = DIX(0);
+@@ -1146,11 +1359,23 @@ void CoreEntryEngineInterface::DeleteNote(size_t index)
+         if( field_note.case_notes_index > case_notes_index )
+             --field_note.case_notes_index;
+     }
++
++#ifdef WASM
++    // the note is gone, and its place in the list with it
++    m_fieldNotes[index].case_notes_index = SIZE_MAX;
++#endif
+ }
+ 
+ 
+ CoreEntryPage* CoreEntryEngineInterface::GoToNoteField(size_t index)
+ {
++#ifdef WASM
++    CheckListedNote(m_fieldNotes, index, *DIX(0));
++
++    if( !m_fieldNotes[index].is_field_note )
++        throw CSProException("The note is a note of the case, which has no field to go to.");
++#endif
++
+     size_t case_notes_index = m_fieldNotes[index].case_notes_index;
+     ASSERT(m_fieldNotes[index].is_field_note);
+ 
+diff --git a/cspro/zEntryO/CoreEntryEngineInterface.h b/cspro/zEntryO/CoreEntryEngineInterface.h
+index c483ded..1c57265 100644
+--- a/cspro/zEntryO/CoreEntryEngineInterface.h
++++ b/cspro/zEntryO/CoreEntryEngineInterface.h
+@@ -20,6 +20,7 @@ class CIntDriver;
+ class CNPifFile;
+ class CommonStore;
+ class CoreEntryPage;
++class CoreEntryPageField;
+ struct EngineData;
+ class ObjectTransporter;
+ class Userbar;
+@@ -89,6 +90,20 @@ public:
+     CoreEntryPage* PreviousPersistentField();
+     CoreEntryPage* GoToField(int fieldSymbol, const int index[3]);
+ 
++#ifdef WASM
++    // CSEntry for the web: stores the text typed in the current field and moves to the next field,
++    // as the Windows CSEntry does when Enter is pressed in a field
++    CoreEntryPage* SetFieldValueAndAdvance(const CString& value);
++
++    // the number that a text typed in a numeric field is: the blank value for a text of spaces, and
++    // nothing for a text that is not one number
++    static std::optional<double> GetTypedNumber(const std::wstring& text);
++
++    // whether a field has room for a number; the engine writes a number with more digits than the item
++    // of the field has as asterisks, which it reads back as the value DEFAULT
++    static bool NumberFitsField(const CoreEntryPageField& page_field, double value);
++#endif
++
+     bool InsertOcc();
+     bool InsertOccAfter();
+     bool DeleteOcc();
+diff --git a/cspro/zEntryO/CoreEntryPage.cpp b/cspro/zEntryO/CoreEntryPage.cpp
+index eb3c8ab..df219a3 100644
+--- a/cspro/zEntryO/CoreEntryPage.cpp
++++ b/cspro/zEntryO/CoreEntryPage.cpp
+@@ -51,6 +51,28 @@ CoreEntryPage::CoreEntryPage(CoreEntryEngineInterface* core_entry_engine_interfa
+         m_currentPageField = &m_pageFields.emplace_back(core_entry_engine_interface, m_pField);
+     }
+ 
++#ifdef WASM
++    // CSEntry for the web: all of the fields of the block that can be entered are on the page,
++    // whichever of them is the current field
++    else
++    {
++        size_t current_page_field_index = 0;
++
++        for( CDEField* this_field : engine_block->GetFields() )
++        {
++            if( this_field == m_pField )
++                current_page_field_index = m_pageFields.size();
++
++            if( this_field == m_pField || ( !this_field->IsProtected() && !this_field->IsMirror() ) )
++                m_pageFields.emplace_back(core_entry_engine_interface, this_field);
++        }
++
++        if( m_pageFields.empty() )
++            m_pageFields.emplace_back(core_entry_engine_interface, m_pField);
++
++        m_currentPageField = &m_pageFields[std::min(current_page_field_index, m_pageFields.size() - 1)];
++    }
++#else
+     // otherwise setup all of the fields on the block, adding all protected/mirror fields
+     // and all fields starting from m_pField
+     else
+@@ -70,6 +92,7 @@ CoreEntryPage::CoreEntryPage(CoreEntryEngineInterface* core_entry_engine_interfa
+             }
+         }
+     }
++#endif
+ 
+     if( m_pageFields.size() == 1 )
+         m_pageFields.front().SetCaptureTypeForSingleFieldDisplay();

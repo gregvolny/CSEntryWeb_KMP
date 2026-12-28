@@ -1,0 +1,54 @@
+{
+  "software": "CSPro",
+  "version": 8.1,
+  "fileType": "application",
+  "type": "entry",
+  "name": "LEVELS",
+  "label": "Levels",
+  "dictionaries": [
+    {
+      "type": "input",
+      "path": "Levels.dcf",
+      "parent": "Levels.fmf"
+    }
+  ],
+  "forms": [
+    "Levels.fmf"
+  ],
+  "questionText": [
+    "Levels.ent.qsf"
+  ],
+  "code": [
+    {
+      "type": "main",
+      "path": "Levels.ent.apc"
+    }
+  ],
+  "messages": [
+    "Levels.ent.mgf"
+  ],
+  "logicSettings": {
+    "version": 2.0,
+    "caseSensitive": {
+      "symbols": false
+    },
+    "actionInvoker": {
+      "accessFromExternalCaller": "promptIfNoValidAccessToken",
+      "convertResultsForLogic": true
+    }
+  },
+  "properties": {
+    "partialSave": {
+      "operatorEnabled": true
+    },
+    "showEndCaseMessage": false,
+    "showQuestionText": true,
+    "showRefusals": false,
+    "sync": {
+      "connection": "https://csweb.example.org/api",
+      "direction": "put"
+    },
+    "htmlDialogs": true,
+    "useHtmlComponentsInsteadOfNativeVersions": false
+  }
+}

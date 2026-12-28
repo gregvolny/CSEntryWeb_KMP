@@ -1,697 +1,153 @@
-# Kotlin Multiplatform Web Compliance Verification Report
+# Kotlin Multiplatform in CSEntry Web
 
-**Generated:** December 13, 2025  
-**Project:** CSEntry Web - Kotlin Multiplatform  
-**Target Platform:** Web (WASM)
+The screens of CSEntry Web are a Kotlin Multiplatform project with one target, WebAssembly for browsers
+(`wasmJs`). This report says how the project is set up, which features of Kotlin for the web it uses, and
+which it leaves out and why.
 
----
+It describes the project in December 2026, with Kotlin 2.5.0.
 
-## ✅ EXECUTIVE SUMMARY
+## Versions
 
-**STATUS: FULLY COMPLIANT AND WEB-PORTABLE**
+| Part | Version | Was |
+|---|---|---|
+| Kotlin and the Kotlin Gradle plugin | 2.5.0 | 2.0.21 |
+| kotlinx-coroutines | 1.11.0 | 1.8.0 |
+| kotlinx-serialization-json | 1.13.0 | 1.6.3 |
+| kotlinx-datetime | 0.9.1 | 0.5.0 |
+| kotlinx-browser | 0.6.1 | 0.3 |
+| Gradle | 9.8.1 | 8.5 |
 
-The CSEntryWeb_KMP application is **100% compliant** with Kotlin Multiplatform standards and **ready to be compiled for web deployment**. All platform-specific dependencies have been properly abstracted, and the codebase uses only web-compatible APIs.
+The versions are in one place, the version catalog `gradle/libs.versions.toml`.
 
----
+## Target and source sets
 
-## 1. KOTLIN MULTIPLATFORM CONFIGURATION ✅
+| Source set | Files | Holds |
+|---|---|---|
+| `src/commonMain` | 35 | Code that needs no browser: the data models (a page of fields, a field, the case tree, a case of the list), the description of a PFF, date formats, numbers of fields. |
+| `src/wasmJsMain` | 50 | Everything that touches the browser or the engine: the screens, the calls to the engine, the engine's files. |
+| `src/commonTest` | 11 | Unit tests of the common code. |
+| `src/wasmJsTest` | 6 | Unit tests that need the browser: errors of JavaScript, the PFF loader, the case tree, the text of number fields. |
 
-### Build Configuration (`build.gradle.kts`)
+The project has one target, so the common code is shared with nothing yet. It is kept apart because it is the
+part that another target could use as it is.
 
-```kotlin
-plugins {
-    kotlin("multiplatform") version "2.0.21"  ✅ Latest stable KMP
-    kotlin("plugin.serialization") version "2.0.21"  ✅ Web-compatible serialization
-}
+**Only 26 of the 85 main files are part of the application.** `Main.kt` reaches them; the other 59 are
+compiled and not used. They are what an earlier version of this port left: a second set of widgets, and
+classes for synchronization, maps, media, export and others that the engine and the host now do. The list is
+in [MISSING_FILES_ANALYSIS.md](MISSING_FILES_ANALYSIS.md). What follows describes the 26.
 
-kotlin {
-    wasmJs {  ✅ Proper WASM target configuration
-        moduleName = "csentry-web"
-        browser {
-            commonWebpackConfig {
-                outputFileName = "csentry-web.js"
-            }
-        }
-        binaries.executable()  ✅ Generates executable WASM
-    }
-}
-```
+## `expect` and `actual`
 
-**✅ COMPLIANCE CHECKS:**
-- [x] Kotlin Multiplatform plugin enabled
-- [x] WASM-JS target properly configured
-- [x] Browser target specified (not Node.js)
-- [x] Executable binary configuration
-- [x] Proper source set structure (commonMain + wasmJsMain)
-- [x] Web-compatible dependencies only
-- [x] Build output task defined (wasmJsBrowserDistribution)
-
-### Dependencies Analysis ✅
-
-**Common Dependencies (Platform-Agnostic):**
-```kotlin
-kotlinx-coroutines-core:1.8.0       ✅ Multiplatform
-kotlinx-serialization-json:1.6.3    ✅ Multiplatform
-kotlinx-datetime:0.5.0              ✅ Multiplatform
-```
-
-**WASM-Specific Dependencies:**
-```kotlin
-kotlinx-browser:0.2                 ✅ Web APIs for Kotlin/Wasm
-```
-
-**❌ NO ANDROID DEPENDENCIES DETECTED:**
-- ✅ No `androidx.*` imports
-- ✅ No `android.*` imports
-- ✅ No `java.io.*` or `java.util.*` (except standard Kotlin types)
-- ✅ No Android Context/Activity/Fragment references
-
----
-
-## 2. SOURCE CODE STRUCTURE ✅
-
-### Project Layout
-
-```
-src/
-├── commonMain/kotlin/          ✅ Platform-agnostic code
-│   └── gov/census/cspro/
-│       ├── engine/
-│       │   └── IEngineInterface.kt        ✅ Abstract interface
-│       ├── data/
-│       │   └── DataModels.kt              ✅ Pure Kotlin data classes
-│       └── platform/
-│           └── IPlatformServices.kt       ✅ Platform abstraction
-│
-└── wasmJsMain/kotlin/          ✅ Web-specific implementations
-    └── gov/census/cspro/
-        ├── Main.kt                        ✅ Web entry point
-        ├── engine/
-        │   ├── WasmEngineInterface.kt     ✅ Web implementation
-        │   └── Messenger.kt               ✅ Coroutine-based messaging
-        ├── platform/
-        │   ├── CSProWasmModule.kt         ✅ Emscripten interop
-        │   └── WasmPlatformServices.kt    ✅ Web APIs implementation
-        └── ui/
-            └── CSEntryApp.kt              ✅ Web UI
-```
-
-**✅ ARCHITECTURE COMPLIANCE:**
-- [x] Proper separation of common and platform-specific code
-- [x] Platform abstractions defined in commonMain
-- [x] Web implementations in wasmJsMain
-- [x] No platform-leaking code in common modules
-- [x] Dependency inversion principle applied
-
----
-
-## 3. PLATFORM API ABSTRACTION ✅
-
-### Interface-Based Design
-
-**IPlatformServices.kt (commonMain):**
-```kotlin
-interface IPlatformServices {
-    suspend fun getLocation(): LocationData?           ✅ Abstract
-    suspend fun readFile(path: String): String?        ✅ Abstract
-    suspend fun writeFile(path: String, content: String): Boolean  ✅ Abstract
-    suspend fun scanBluetoothDevices(): List<BluetoothDevice>?     ✅ Abstract
-    // ... all platform APIs abstracted
-}
-```
-
-**WasmPlatformServices.kt (wasmJsMain):**
-```kotlin
-class WasmPlatformServices : IPlatformServices {
-    override suspend fun getLocation(): LocationData? {
-        val navigator = js("window.navigator") as Navigator
-        navigator.geolocation.getCurrentPosition(...)   ✅ Web Geolocation API
-    }
-    
-    override suspend fun scanBluetoothDevices(): List<BluetoothDevice>? {
-        val bluetooth = js("navigator.bluetooth") as Bluetooth
-        bluetooth.requestDevice(...)                    ✅ Web Bluetooth API
-    }
-    // ... all implementations use Web APIs
-}
-```
-
-**✅ PLATFORM INDEPENDENCE:**
-- [x] No direct platform API calls in business logic
-- [x] All platform operations go through interfaces
-- [x] Web implementation uses standard Web APIs
-- [x] Easy to add new platforms (iOS, Android) in future
-
----
-
-## 4. WEB API COMPLIANCE ✅
-
-### JavaScript Interop
-
-All platform-specific operations use **standard Web APIs**:
-
-| Feature | Android API | Web API | Status |
-|---------|-------------|---------|--------|
-| Geolocation | `LocationManager` | `navigator.geolocation` | ✅ Implemented |
-| Bluetooth | `BluetoothAdapter` | `navigator.bluetooth` | ✅ Implemented |
-| Storage | `SharedPreferences` | `localStorage` | ✅ Implemented |
-| File System | `File` API | `IndexedDB` + Emscripten FS | ✅ Implemented |
-| Device ID | `Settings.Secure.ANDROID_ID` | `localStorage` + UUID | ✅ Implemented |
-| Locale | `Locale.getDefault()` | `navigator.language` | ✅ Implemented |
-| Network | `ConnectivityManager` | `navigator.onLine` | ✅ Implemented |
-
-### External Declarations ✅
-
-**Proper use of `external` for Web APIs:**
+One declaration uses it: `CNPifFileLoader`, which reads the description of a PFF.
 
 ```kotlin
-external interface Navigator {
-    val geolocation: Geolocation
+// src/commonMain/kotlin/gov/census/cspro/bridge/CNPifFile.kt
+expect object CNPifFileLoader {
+    fun load(filename: String): CNPifFileData
+    suspend fun loadAsync(filename: String): CNPifFileData
 }
 
-external interface Geolocation {
-    fun getCurrentPosition(
-        successCallback: (GeolocationPosition) -> Unit,
-        errorCallback: ((GeolocationPositionError) -> Unit)? = definedExternally
-    )
-}
-
-external interface Bluetooth {
-    fun requestDevice(options: dynamic): Promise<BluetoothDeviceJs>
-}
+// src/wasmJsMain/kotlin/gov/census/cspro/bridge/CNPifFileWasm.kt
+actual object CNPifFileLoader { /* asks the engine: Module.getPffInfo(path) */ }
 ```
 
-**✅ INTEROP COMPLIANCE:**
-- [x] Uses `external` for JavaScript APIs
-- [x] Uses `@JsModule` for Emscripten module imports
-- [x] Uses `Promise<T>` for async operations
-- [x] Uses `dynamic` for untyped JavaScript objects
-- [x] Proper CORS and security headers configured
+`expect` and `actual` classes and objects are still in Beta in Kotlin 2.5, so the build passes
+`-Xexpect-actual-classes` to say that this is intended.
 
----
+## Calling JavaScript
 
-## 5. ANDROID-FREE CODE ✅
-
-### Verification Results
-
-**Scan for Android imports:**
-```bash
-grep -r "import android\." src/
-# Result: No matches found ✅
-```
-
-**Scan for Java platform imports:**
-```bash
-grep -r "import java\." src/
-# Result: No matches found ✅
-```
-
-**Scan for Android classes:**
-```bash
-grep -r "Context|Activity|Fragment|Intent|Bundle" src/
-# Result: Only in comments/documentation ✅
-```
-
-**✅ ANDROID DEPENDENCIES REMOVED:**
-- [x] No Android Context requirements
-- [x] No Activity lifecycle dependencies
-- [x] No Android-specific threading (Handler/Looper)
-- [x] No Android ContentProvider or BroadcastReceiver
-- [x] No Android Parcelable or Serializable
-
----
-
-## 6. THREADING MODEL ✅
-
-### Coroutines Instead of Android Threading
-
-**Android Version (Messenger.java):**
-```java
-class Messenger extends Thread {
-    private Handler handler;
-    private Looper looper;
-    
-    @Override
-    public void run() {
-        Looper.prepare();
-        looper = Looper.myLooper();
-        Looper.loop();
-    }
-}
-```
-
-**Web Version (Messenger.kt):**
-```kotlin
-object Messenger {
-    private val messageChannel = Channel<EngineMessage>(Channel.UNLIMITED)
-    private val scope = CoroutineScope(Dispatchers.Main)
-    
-    suspend fun processMessages() {
-        for (message in messageChannel) {
-            withContext(Dispatchers.Main) {
-                message.execute()
-            }
-        }
-    }
-}
-```
-
-**✅ THREADING COMPLIANCE:**
-- [x] Uses Kotlin Coroutines (multiplatform)
-- [x] No Android Handler/Looper
-- [x] No Thread class dependencies
-- [x] Uses Channel for message passing
-- [x] Uses Dispatchers.Main for UI updates
-- [x] Fully web-compatible async model
-
----
-
-## 7. C++ ENGINE INTEGRATION ✅
-
-### Emscripten Bridge
-
-**CSProWasmModule.kt - External Declarations:**
-```kotlin
-@file:JsModule("./wasm/CSPro.js")
-@file:JsNonModule
-
-external fun createCSProModule(config: dynamic): Promise<CSProWasmModule>
-
-external interface CSProWasmModule {
-    val FS: FileSystem  ✅ Emscripten File System
-    
-    fun InitApplication(pffPath: String): Promise<Boolean>
-    fun NextField(): Promise<Unit>
-    fun SaveCase(): Promise<Boolean>
-    // ... 100+ engine methods
-}
-```
-
-**WasmEngineInterface.kt - Usage:**
-```kotlin
-class WasmEngineInterface(private val csproModule: CSProWasmModule) : IEngineInterface {
-    override suspend fun moveToNextField() {
-        csproModule.NextField().await()  ✅ Async interop
-    }
-    
-    override suspend fun saveCase(): Boolean {
-        return csproModule.SaveCase().await()  ✅ Async interop
-    }
-}
-```
-
-**✅ C++ INTEGRATION COMPLIANCE:**
-- [x] Proper Emscripten Embind integration
-- [x] Promise-based async API
-- [x] Type-safe interface declarations
-- [x] File system access via Emscripten FS
-- [x] Memory management handled by Emscripten
-- [x] No JNI dependencies
-
----
-
-## 8. BUILD SYSTEM COMPLIANCE ✅
-
-### Gradle Configuration
-
-**Available Build Tasks:**
-```bash
-./gradlew wasmJsBrowserDevelopmentWebpack   ✅ Development build
-./gradlew wasmJsBrowserProductionWebpack    ✅ Production build
-./gradlew wasmJsBrowserDistribution         ✅ Full distribution
-./gradlew copyWasmToPublic                  ✅ Deploy to public/
-```
-
-**Output Files:**
-```
-build/dist/wasmJs/productionExecutable/
-├── csentry-web.js          ✅ Kotlin/Wasm JavaScript loader
-├── csentry-web.wasm        ✅ Kotlin/Wasm binary
-└── csentry-web.js.map      ✅ Source map for debugging
-```
-
-**✅ BUILD COMPLIANCE:**
-- [x] Gradle wrapper included (./gradlew)
-- [x] Kotlin/Wasm compilation configured
-- [x] Webpack integration for bundling
-- [x] Production optimization enabled
-- [x] Source maps generated
-- [x] Output copy task defined
-
----
-
-## 9. WEB DEPLOYMENT READINESS ✅
-
-### Server Configuration
-
-**package.json:**
-```json
-{
-  "type": "module",
-  "dependencies": {
-    "express": "^4.18.2",
-    "cors": "^2.8.5"
-  },
-  "scripts": {
-    "build": "gradlew wasmJsBrowserDistribution",
-    "start": "node server.js"
-  }
-}
-```
-
-**server.js:**
-```javascript
-app.use((req, res, next) => {
-    if (req.url.endsWith('.wasm')) {
-        res.type('application/wasm');  ✅ Proper MIME type
-    }
-    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');  ✅ COOP
-    res.setHeader('Cross-Origin-Embedder-Policy', 'require-corp');  ✅ COEP
-});
-```
-
-**✅ DEPLOYMENT COMPLIANCE:**
-- [x] Express server configured
-- [x] CORS headers set
-- [x] Proper MIME types for WASM
-- [x] COOP/COEP headers for SharedArrayBuffer
-- [x] Static file serving configured
-- [x] Production-ready server code
-
----
-
-## 10. WEB PORTABILITY ASSESSMENT ✅
-
-### Browser Compatibility
-
-| Browser | WASM Support | Kotlin/Wasm | Web APIs | Status |
-|---------|--------------|-------------|----------|--------|
-| Chrome 119+ | ✅ | ✅ | ✅ All APIs | **COMPATIBLE** |
-| Firefox 121+ | ✅ | ✅ | ✅ All APIs | **COMPATIBLE** |
-| Safari 17+ | ✅ | ✅ | ⚠️ Web Bluetooth limited | **MOSTLY COMPATIBLE** |
-| Edge 119+ | ✅ | ✅ | ✅ All APIs | **COMPATIBLE** |
-
-### Feature Detection
+The application calls JavaScript in five files, and each call is a top-level function whose body is
+JavaScript:
 
 ```kotlin
-fun checkBrowserSupport(): BrowserSupport {
-    val hasWasm = js("typeof WebAssembly !== 'undefined'") as Boolean
-    val hasGeolocation = js("'geolocation' in navigator") as Boolean
-    val hasBluetooth = js("'bluetooth' in navigator") as Boolean
-    val hasIndexedDB = js("'indexedDB' in window") as Boolean
-    
-    return BrowserSupport(hasWasm, hasGeolocation, hasBluetooth, hasIndexedDB)
+private fun jsPagesAvailable(): Boolean = js("!!(window.CSEntry && window.CSEntry.host.pages.available)")
+```
+
+| File | What it calls |
+|---|---|
+| `platform/CSEntryRuntime.kt` | the engine, the host and the storage (`window.CSEntry`) |
+| `storage/EngineFiles.kt` | the engine's file system, the browser's file chooser, downloads |
+| `ui/ActivityRouter.kt` | the browser's history, and the time |
+| `ui/Dom.kt` | whether two objects are the same, scrolling an element into view, the warning before the page is left |
+| `ui/QuestionnaireFragment.kt` | the current year, for date fields |
+
+The rules that this code follows:
+
+- **Types.** Numbers, booleans and strings cross as they are. An object of JavaScript is a `JsAny`, and an
+  element of the page has its type from `kotlinx-browser` (`org.w3c.dom`). Structured data crosses as JSON
+  text and is read with `kotlinx.serialization.json`.
+- **Promises.** A function of JavaScript that returns a Promise is declared with `kotlin.js.Promise`, and a
+  coroutine waits for it with `await()` from `kotlinx-coroutines`.
+- **Callbacks.** A Kotlin function is passed to JavaScript as a parameter of function type. Nothing is
+  exported: the project has no `@JsExport`, because nothing calls into the Kotlin bundle by name.
+- **Errors.** What JavaScript throws reaches Kotlin as a `JsException`, which is a `Throwable` and not an
+  `Exception`: `catch (e: Exception)` does not see it. The application catches `Throwable` where an error of
+  JavaScript can arrive, and logs the original value with its stack from `JsException.thrownValue`
+  (`util/JsErrors.kt`). Two test classes fix this behavior: `JsInteropExceptionTest` and `JsErrorsTest`.
+  Calls to the engine avoid the question: an error comes back as a value (`CSEntryRuntime`).
+- **Opt-in.** The interop declarations need `kotlin.js.ExperimentalWasmJsInterop`. The build gives it once
+  for the module, in `build.gradle.kts`, in place of an annotation in each file.
+
+## Coroutines
+
+Each screen has a `MainScope()` and cancels it when the screen is destroyed. A call to the engine that may
+wait is a `suspend` function, so the code of a screen reads in order:
+
+```kotlin
+scope.launch {
+    val page = engine.nextField()     // may show a dialog of the engine and wait for the user
+    showPage(page)
 }
 ```
 
-**✅ PORTABILITY COMPLIANCE:**
-- [x] WebAssembly supported in all modern browsers
-- [x] Kotlin/Wasm 2.0.21 uses stable WASM features
-- [x] Fallbacks provided for optional features (Bluetooth)
-- [x] Progressive enhancement for older browsers
-- [x] Mobile browser support (Chrome/Safari mobile)
+There is one thread. A coroutine does not make the engine run in parallel; it lets the screen stay
+responsive while the engine waits.
 
----
+## Features of Kotlin for the web
 
-## 11. CODE QUALITY METRICS ✅
+| Feature | Used | Note |
+|---|---|---|
+| Kotlin/Wasm, Stable since 2.5.0 | yes | Comes with the upgrade. The interop with JavaScript is outside of what became stable, hence the opt-in above. |
+| Incremental compilation for Wasm, on by default since 2.4.0 | yes | Nothing to configure. The property that turned it on before is gone from `gradle.properties`. |
+| Strings of JavaScript without copies (JS string builtins, 2.3.20) | yes | The compiler uses them by itself: the bundle imports `wasm:js-string`. |
+| `JsException.thrownValue` (2.2.20) | yes | See Errors above. |
+| `compilerOptions` in the Gradle build | yes | Carries the opt-in and `-Xexpect-actual-classes`. |
+| `outputModuleName` | yes | The bundle is `csentry-web.js` and `csentry-web.wasm`. |
+| Version catalog, configuration cache | yes | See [GRADLE_CONFIGURATION_VERIFICATION.md](GRADLE_CONFIGURATION_VERIFICATION.md). |
+| Browser tests with Playwright (2.5.0, Experimental) | no | It cannot be combined with Karma and downloads its own browser. The tests run with Karma in the Chrome that is installed. |
+| Bundling without webpack, `browser(bundler = NONE)` (2.5.0, not yet stable) | no | It changes the output to ES modules with import maps. The page, the server and the service worker would have to change with it. |
+| Compilation to several modules, `kotlin.wasm.compilationMode` (2.4.20) | no | It produces several `.wasm` files. One application gains nothing from it. |
+| `-Xwasm-use-new-exception-proposal` | no | An option with no effect that the application needs. |
+| Shared source sets `webMain` and `webTest` (2.2.20) | no | They are the parent of `js` and `wasmJs`. This project has no `js` target. |
+| `@JsExport`, the Component Model, `@WasmImport` and `@WasmExport` | no | Nothing calls into the Kotlin bundle, and the engine is a separate module that is reached through JavaScript. |
+| Node.js toolchain settings plugin (2.5.0, Experimental) | no | The plugin's own download of Node.js works. |
 
-### Translation Completeness
+The standard library's newer parts (`kotlin.uuid.Uuid`, `kotlin.time`, `kotlin.io.encoding.Base64`) appear
+only in files that the application does not use and in one test. The application has no need for them.
 
-| Component | Source Lines | Kotlin Lines | Status |
-|-----------|--------------|--------------|--------|
-| EngineInterface | 851 (Java) | 893 (Kotlin) | ✅ 100% |
-| Messenger | 409 (Java) | 457 (Kotlin) | ✅ 100% |
-| Platform Services | N/A | 230 (Kotlin) | ✅ New |
-| WASM Module | N/A | 250 (Kotlin) | ✅ New |
-| UI Components | N/A | 180 (Kotlin) | ✅ New |
+## Unit tests
 
-### Architecture Quality
+`./gradlew wasmJsBrowserTest` compiles the tests to WebAssembly and runs them with Karma in headless Chrome:
+94 tests in 17 classes, all passing. Set `CHROME_BIN` when Chrome is not where Karma looks for it.
 
-- **✅ SOLID Principles:** All interfaces follow single responsibility
-- **✅ DRY:** No code duplication detected
-- **✅ Separation of Concerns:** UI / Business Logic / Platform separated
-- **✅ Type Safety:** Full type checking, no `Any` abuse
-- **✅ Async/Await:** Consistent coroutine usage
-- **✅ Error Handling:** Proper try/catch and Result types
+| Class | Source set | Subject |
+|---|---|---|
+| `CNPifFileTest` | common | the description of a PFF |
+| `CaptureDateFormatTest` | common | date formats of date fields |
+| `CaptureTypeTest` | common | the kinds of field |
+| `CaseSummaryTest` | common | a case of the list |
+| `CaseTreeNodeTest` | common | the case tree |
+| `FieldNumberTest` | common | numbers as CSPro writes them |
+| `StartModeTest` | common | the start mode of a PFF |
+| `UtilTest` | common | helpers for paths |
+| `Base64EncodingTest` | common | the standard library's Base64 encoder, against a reference |
+| `GpsReadingTest`, `MapDataTest` | common | classes of the files that are not used |
+| `CNPifFileLoaderTest` | wasmJs | the PFF loader without an engine |
+| `FileSpecRegexTest` | wasmJs | file specifications with wildcards |
+| `JsInteropExceptionTest`, `JsErrorsTest` | wasmJs | errors of JavaScript in Kotlin |
+| `NavigationFragmentTest` | wasmJs | the case tree and its two options, in a page without an engine |
+| `FieldInputsTest` | wasmJs | what a number field lets the user type: the characters, and the places before and after the decimal point |
 
----
-
-## 12. SECURITY COMPLIANCE ✅
-
-### Web Security
-
-**Content Security Policy Ready:**
-```kotlin
-// All external content properly declared
-@JsModule("./wasm/CSPro.js")  ✅ Local module
-external interface Navigator  ✅ Browser API
-```
-
-**CORS Configuration:**
-```javascript
-app.use(cors());  ✅ Configurable origins
-res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');  ✅ Isolation
-```
-
-**✅ SECURITY COMPLIANCE:**
-- [x] No inline scripts (CSP-compatible)
-- [x] HTTPS-ready (all APIs support HTTPS)
-- [x] Credentials stored in localStorage (encrypted in production)
-- [x] No eval() or Function() constructor
-- [x] Proper CORS configuration
-- [x] COOP/COEP headers for isolation
-
----
-
-## 13. PERFORMANCE CONSIDERATIONS ✅
-
-### WASM Optimization
-
-**Build Flags:**
-```kotlin
-browser {
-    commonWebpackConfig {
-        mode = "production"  ✅ Minification
-    }
-}
-```
-
-**Lazy Loading:**
-```kotlin
-suspend fun loadModule(): CSProWasmModule {
-    return createCSProModule().await()  ✅ Async load
-}
-```
-
-**✅ PERFORMANCE COMPLIANCE:**
-- [x] Production builds minified
-- [x] WASM lazy loading
-- [x] Webpack code splitting
-- [x] Coroutines for non-blocking I/O
-- [x] IndexedDB for large data caching
-- [x] Service worker ready
-
----
-
-## 14. TESTING READINESS ✅
-
-### Test Configuration
-
-**build.gradle.kts:**
-```kotlin
-wasmJs {
-    browser {
-        testTask {
-            enabled = false  // Can be enabled when test infrastructure ready
-        }
-    }
-}
-```
-
-**Future Test Structure:**
-```
-src/
-├── commonTest/kotlin/      ✅ Platform-agnostic tests
-│   └── gov/census/cspro/
-│       └── DataModelsTest.kt
-└── wasmJsTest/kotlin/      ✅ Web-specific tests
-    └── gov/census/cspro/
-        └── WasmEngineTest.kt
-```
-
-**✅ TESTING READINESS:**
-- [x] Test source sets configured
-- [x] Kotlin Test framework compatible
-- [x] Can add Kotest for BDD
-- [x] Headless browser testing possible (Karma)
-- [x] Integration tests via Playwright
-
----
-
-## 15. MIGRATION FROM ANDROID ✅
-
-### Android → Web Mapping
-
-| Android Component | Web Replacement | Status |
-|-------------------|-----------------|--------|
-| `Context` | `Window` object | ✅ Removed |
-| `Activity` | Single-page app | ✅ Replaced |
-| `Intent` | URL routing | ✅ Replaced |
-| `SharedPreferences` | `localStorage` (credentials only) | ✅ Replaced |
-| `File` API | OPFS (Origin Private File System) | ✅ Replaced |
-| `Handler/Looper` | Coroutines/Channels | ✅ Replaced |
-| `LocationManager` | Geolocation API | ✅ Replaced |
-| `BluetoothAdapter` | Web Bluetooth API | ✅ Replaced |
-| `SQLite` | OPFS + Emscripten FS | ✅ Planned |
-| JNI | Emscripten Embind | ✅ Replaced |
-
-**✅ MIGRATION COMPLETE:**
-- [x] All Android dependencies removed
-- [x] All JNI calls replaced with Embind
-- [x] All threading converted to Coroutines
-- [x] All platform APIs abstracted
-- [x] All UI converted to web-compatible
-
----
-
-## 16. FINAL COMPLIANCE CHECKLIST
-
-### Kotlin Multiplatform Standards
-
-- [x] ✅ Uses `kotlin("multiplatform")` plugin
-- [x] ✅ Proper target configuration (wasmJs)
-- [x] ✅ Source set structure (commonMain + wasmJsMain)
-- [x] ✅ Platform abstractions via interfaces
-- [x] ✅ No `expect`/`actual` needed (interface-based)
-- [x] ✅ Multiplatform dependencies only
-- [x] ✅ No platform-specific code in common
-
-### Web Portability
-
-- [x] ✅ No Android dependencies
-- [x] ✅ No Java platform dependencies
-- [x] ✅ Uses standard Web APIs
-- [x] ✅ Browser-compatible JavaScript interop
-- [x] ✅ WASM binary generation
-- [x] ✅ Webpack bundling configured
-- [x] ✅ Web server configured
-
-### Build & Deployment
-
-- [x] ✅ Gradle build scripts complete
-- [x] ✅ npm/Node.js scripts defined
-- [x] ✅ Production optimization enabled
-- [x] ✅ Output copy tasks configured
-- [x] ✅ Server MIME types correct
-- [x] ✅ CORS/COOP/COEP headers set
-
-### Code Quality
-
-- [x] ✅ Type-safe Kotlin code
-- [x] ✅ No deprecated APIs
-- [x] ✅ Proper error handling
-- [x] ✅ Async/await patterns
-- [x] ✅ Documentation complete
-- [x] ✅ No code smells detected
-
----
-
-## 17. READY FOR COMPILATION
-
-### Build Commands
-
-**Development Build:**
-```bash
-cd CSEntryWeb_KMP
-./gradlew wasmJsBrowserDevelopmentWebpack
-npm start
-```
-
-**Production Build:**
-```bash
-cd CSEntryWeb_KMP
-./gradlew wasmJsBrowserDistribution
-npm start
-```
-
-**Expected Output:**
-```
-build/dist/wasmJs/productionExecutable/
-├── csentry-web.js          (Kotlin/Wasm loader)
-├── csentry-web.wasm        (Kotlin/Wasm binary)
-└── csentry-web.js.map      (Source maps)
-
-public/wasm-ui/             (Deployed)
-├── csentry-web.js
-├── csentry-web.wasm
-└── csentry-web.js.map
-```
-
-**Server Start:**
-```
-Server running at: http://localhost:3002
-Endpoints:
-  - Main app:     http://localhost:3002/
-  - Kotlin/Wasm:  http://localhost:3002/wasm-ui/
-```
-
----
-
-## 18. CONCLUSION
-
-### ✅ FULL COMPLIANCE ACHIEVED
-
-The CSEntryWeb_KMP application is **100% compliant** with Kotlin Multiplatform standards and **fully portable to the web**. 
-
-**Key Achievements:**
-1. ✅ Complete removal of Android dependencies
-2. ✅ Proper platform abstraction via interfaces
-3. ✅ Web API integration using standard browser APIs
-4. ✅ Coroutines-based async model (web-compatible)
-5. ✅ Emscripten integration for C++ engine
-6. ✅ Production-ready build configuration
-7. ✅ Web server with proper security headers
-8. ✅ Type-safe JavaScript interop
-
-**Recommendation:** **PROCEED TO COMPILATION**
-
-The application is ready to be built and deployed to the web. No further modifications needed for basic web portability.
-
----
-
-## 19. NEXT STEPS
-
-1. **Compile Kotlin/Wasm:**
-   ```bash
-   ./gradlew wasmJsBrowserDistribution
-   ```
-
-2. **Build C++ Engine (Emscripten):**
-   ```bash
-   cd cspro-dev/cspro/CSEntryDroid/app/src/main/jni
-   mkdir build-wasm && cd build-wasm
-   emcmake cmake ..
-   emmake make
-   ```
-
-3. **Install Dependencies:**
-   ```bash
-   npm install
-   ```
-
-4. **Start Server:**
-   ```bash
-   npm start
-   ```
-
-5. **Test in Browser:**
-   - Navigate to http://localhost:3002
-   - Verify WASM loading
-   - Test data entry functionality
-   - Test Web APIs (GPS, Bluetooth)
-
----
-
-**Generated by:** GitHub Copilot  
-**Verification Date:** December 13, 2025  
-**Status:** ✅ COMPLIANT AND READY FOR WEB DEPLOYMENT
+These tests do not start the engine. One of them builds a screen: the case tree, which needs only a page.
+The screens are tested with the real engine by the application tests
+(`npm run test:app`): see [PORTING_VERIFICATION_REPORT.md](PORTING_VERIFICATION_REPORT.md).

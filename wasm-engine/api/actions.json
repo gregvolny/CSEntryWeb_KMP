@@ -1,0 +1,266 @@
+{
+  "": [
+    "execute",
+    "registerAccessToken",
+    "throwException"
+  ],
+  "Application": [
+    "getFormFile",
+    "getQuestionText",
+    "getQuestionnaireContent"
+  ],
+  "Clipboard": [
+    "getText",
+    "putText"
+  ],
+  "Data": [
+    "close",
+    "contains",
+    "countCases",
+    "deleteCase",
+    "getCase",
+    "getCurrentCase",
+    "getSyncStatus",
+    "open",
+    "query",
+    "queryCases",
+    "queryKeys",
+    "readCase",
+    "sync",
+    "writeCase"
+  ],
+  "Dictionary": [
+    "finalize",
+    "getDictionary"
+  ],
+  "File": [
+    "copy",
+    "delete",
+    "move",
+    "readBytes",
+    "readLines",
+    "readText",
+    "setModifiedTime",
+    "writeBytes",
+    "writeLines",
+    "writeText"
+  ],
+  "Geolocation": [
+    "clearWatch",
+    "getCurrentPosition",
+    "getLastPosition",
+    "listWatches",
+    "watchPosition"
+  ],
+  "Geometry": [
+    "area",
+    "centroid",
+    "clear",
+    "distance",
+    "draw",
+    "edit",
+    "getJson",
+    "getProperty",
+    "load",
+    "maxLatitude",
+    "maxLongitude",
+    "minLatitude",
+    "minLongitude",
+    "perimeter",
+    "save",
+    "setJson",
+    "setProperty",
+    "stopDrawing",
+    "tracePolygon",
+    "walkPolygon"
+  ],
+  "Hash": [
+    "createBlockHashes",
+    "createHash",
+    "createMd5"
+  ],
+  "Localhost": [
+    "mapActionResult",
+    "mapFile",
+    "mapSymbol",
+    "mapText"
+  ],
+  "Logic": [
+    "eval",
+    "getSymbol",
+    "getSymbolMetadata",
+    "getSymbolValue",
+    "invoke",
+    "setSymbolValue",
+    "updateSymbolValue"
+  ],
+  "Map": [
+    "addGeometry",
+    "addImageButton",
+    "addLayer",
+    "addMarker",
+    "addTextButton",
+    "clear",
+    "clearButtons",
+    "clearGeometry",
+    "clearMarkers",
+    "getBaseMapInfo",
+    "getMarkerLocation",
+    "hide",
+    "prepareGeometry",
+    "queryRenderedFeatures",
+    "removeButton",
+    "removeGeometry",
+    "removeLayer",
+    "removeMarker",
+    "saveSnapshot",
+    "setBaseMap",
+    "setBearing",
+    "setCamera",
+    "setLayerVisibility",
+    "setMarkerDescription",
+    "setMarkerImage",
+    "setMarkerLocation",
+    "setMarkerText",
+    "setPaintProperty",
+    "setPitch",
+    "setShowCurrentLocation",
+    "setStyle",
+    "setTerrain",
+    "setTitle",
+    "show",
+    "waitForEvent",
+    "zoomTo"
+  ],
+  "Message": [
+    "formatText",
+    "getText"
+  ],
+  "MessageBus": [
+    "poll",
+    "post",
+    "wait"
+  ],
+  "Network": [
+    "fetch",
+    "fetchBody",
+    "fetchBytes",
+    "fetchFile",
+    "fetchJson",
+    "fetchText"
+  ],
+  "Path": [
+    "createDirectory",
+    "getDirectoryListing",
+    "getPathInfo",
+    "getSpecialPaths",
+    "removeDirectory",
+    "selectFile",
+    "showFileDialog"
+  ],
+  "R": [
+    "call",
+    "eval",
+    "get",
+    "interrupt",
+    "run",
+    "set",
+    "source",
+    "start",
+    "status",
+    "stop"
+  ],
+  "Rdbms": [
+    "begin",
+    "catalog",
+    "close",
+    "commit",
+    "copyFrom",
+    "copyTo",
+    "exec",
+    "fetch",
+    "open",
+    "prepare",
+    "query",
+    "rollback"
+  ],
+  "SecureStore": [
+    "contains",
+    "get",
+    "getInfo",
+    "getRandomBytes",
+    "put",
+    "remove"
+  ],
+  "Serial": [
+    "close",
+    "listPorts",
+    "open",
+    "read",
+    "write"
+  ],
+  "Settings": [
+    "getValue",
+    "putValue"
+  ],
+  "Socket": [
+    "accept",
+    "close",
+    "getInfo",
+    "getLocalAddresses",
+    "open",
+    "receive",
+    "receiveFile",
+    "send",
+    "sendFile"
+  ],
+  "Sqlite": [
+    "close",
+    "exec",
+    "open",
+    "rekey"
+  ],
+  "Sync": [
+    "connect",
+    "disconnect",
+    "getConnectionInfo",
+    "sendMessage",
+    "syncData",
+    "syncParadata"
+  ],
+  "System": [
+    "createShortcut",
+    "getSharableUri",
+    "selectDocument"
+  ],
+  "UI": [
+    "alert",
+    "close",
+    "closeDialog",
+    "enumerateWebViews",
+    "getDisplayOptions",
+    "getInputData",
+    "getMaxDisplayDimensions",
+    "postWebMessage",
+    "setDisplayOptions",
+    "setWebViewOptions",
+    "showDialog",
+    "showMessage",
+    "view"
+  ],
+  "Wasm": [
+    "getInfo",
+    "isAvailable",
+    "load",
+    "run",
+    "unload"
+  ],
+  "WifiP2p": [
+    "connect",
+    "disconnect",
+    "discover",
+    "getState",
+    "start",
+    "stop"
+  ]
+}

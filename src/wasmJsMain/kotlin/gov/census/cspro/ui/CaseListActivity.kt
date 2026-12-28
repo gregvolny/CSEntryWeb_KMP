@@ -1,485 +1,539 @@
 package gov.census.cspro.ui
 
 import gov.census.cspro.data.CaseSummary
+import gov.census.cspro.data.PffStartModeParameter
 import gov.census.cspro.engine.CSProEngineService
-import gov.census.cspro.engine.EngineEventListener
-// DialogHelper is in the same package
+import gov.census.cspro.util.attempt
+import gov.census.cspro.util.describeForLog
 import kotlinx.browser.document
 import kotlinx.browser.window
-import kotlinx.coroutines.CoroutineExceptionHandler
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import org.w3c.dom.HTMLButtonElement
-import org.w3c.dom.HTMLDivElement
 import org.w3c.dom.HTMLElement
-import org.w3c.dom.NodeList
-
-// Top-level @JsFun helpers for WASM-compatible JS interop
-@JsFun("(nodeList) => nodeList.length")
-private external fun jsNodeListLength(nodeList: JsAny): Int
-
-@JsFun("(nodeList, i) => nodeList.item(i)")
-private external fun jsNodeListItem(nodeList: JsAny, i: Int): JsAny?
 
 /**
- * Web equivalent of Android's CaseListActivity
- * Displays and manages list of cases for an application
- * Mirrors Android CSEntryDroid UI and behavior
+ * The cases of a data entry application: the screen opens the application, lists the cases of its data file
+ * and starts the entry of a new case or of one of the list. This is the counterpart of the Android CSEntry's
+ * CaseListActivity and CasesFragment, and follows their rules:
+ *
+ *  - the operator ID is asked for when the application wants one and the PFF gives none (the engine asks
+ *    itself when it shows its dialogs as pages);
+ *  - a PFF that names what to do (StartMode, Key) goes straight to the entry screen;
+ *  - a case listing that is locked is not shown;
+ *  - the locks of the PFF (add, modify, delete, view) take away what they lock;
+ *  - coming back from the entry screen, a stop(1) in logic closes the application.
+ *
+ * The application stays open while this screen and the entry screen take turns, and is closed when the
+ * user goes back to the applications.
  */
-class CaseListActivity : BaseActivity(), EngineEventListener {
-    private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
-        println("[CaseListActivity] Coroutine exception: $throwable")
-        throwable.printStackTrace()
-    }
-    private val scope = CoroutineScope(SupervisorJob() + exceptionHandler)
-    private var container: HTMLElement? = null
-    private var engineService: CSProEngineService? = null
-    private val cases = mutableListOf<CaseSummary>()
-    
-    private var pffFilename: String? = null
-    private var appDescription: String? = null
-    private var isEngineInitialized = false
-    private var isFinishing = false  // Guard against multiple finish() calls
-    
+class CaseListActivity : BaseActivity() {
+
+    private enum class Filter { All, Complete, Partial }
+
+    private val scope = MainScope()
+    private val engine = CSProEngineService.getInstance()
+
+    private var pffPath = ""
+    private var cases: List<CaseSummary> = emptyList()
+    private var startableLevels: List<Pair<Int, String>> = emptyList()
+    private var searchText = ""
+    private var filter = Filter.All
+
+    private var titleElement: HTMLElement? = null
+    private var casesElement: HTMLElement? = null
+    private var content: HTMLElement? = null
+    private var addButton: HTMLElement? = null
+    private var syncButton: HTMLElement? = null
+    private var filterButtons: Map<Filter, HTMLElement> = emptyMap()
+
+    /** The cases are shown and can be worked with. */
+    private var ready = false
+
+    /** The engine is doing something that this screen asked for. */
+    private var busy = false
+
+    private var leaving = false
+
     override fun onCreate() {
         super.onCreate()
-        
-        // Get parameters from extras (set by ActivityRouter)
-        pffFilename = getStringExtra("filename") ?: "Unknown.pff"
-        appDescription = getStringExtra("description") ?: "Unknown Application"
-        
-        setContentView("case_list")
+
+        pffPath = getStringExtra(EntryActivity.EXTRA_FILENAME) ?: ""
+        setContentView("case_list_activity")
     }
-    
+
     override fun setContentView(layoutId: String) {
-        container = document.getElementById("app") as? HTMLElement
-        
-        if (container == null) {
-            println("[CaseListActivity] Container not found")
-            return
+        val app = document.getElementById("app") as? HTMLElement ?: return
+
+        val title = span("toolbar-title", "CSEntry")
+        val list = div("cases-list") {
+            id = "cases-list"
+            add(div("app-loading") { add(div("loading-spinner"), span(text = "Opening the application...")) })
         }
-        
-        render()
-        initializeEngineAndLoadCases()
-    }
-    
-    private fun render() {
-        container?.innerHTML = """
-            <div class="activity case-list-activity">
-                <!-- Toolbar matching Android style -->
-                <div class="toolbar">
-                    <button id="btn-back" class="toolbar-back-btn" title="Back">
-                        <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
-                            <path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/>
-                        </svg>
-                    </button>
-                    <span class="toolbar-title">$appDescription</span>
-                    <div class="toolbar-menu">
-                        <button id="btn-sync" class="toolbar-action-btn" title="Sync">
-                            <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
-                                <path d="M12 4V1L8 5l4 4V6c3.31 0 6 2.69 6 6 0 1.01-.25 1.97-.7 2.8l1.46 1.46C19.54 15.03 20 13.57 20 12c0-4.42-3.58-8-8-8zm-1.1 11c-.85 0-1.55-.7-1.55-1.55 0-.85.7-1.55 1.55-1.55s1.55.7 1.55 1.55c0 .85-.7 1.55-1.55 1.55zM12 18c-3.31 0-6-2.69-6-6 0-1.01.25-1.97.7-2.8L5.24 7.74C4.46 8.97 4 10.43 4 12c0 4.42 3.58 8 8 8v3l4-4-4-4v3z"/>
-                            </svg>
-                        </button>
-                    </div>
-                </div>
-                
-                <div class="activity-content">
-                    <div class="case-list-toolbar">
-                        <div class="search-bar">
-                            <input type="text" id="search-cases" placeholder="Search cases..." />
-                        </div>
-                        <div class="filter-buttons">
-                            <button id="filter-all" class="btn btn-filter active">All</button>
-                            <button id="filter-complete" class="btn btn-filter">Complete</button>
-                            <button id="filter-partial" class="btn btn-filter">Partial</button>
-                        </div>
-                    </div>
-                    
-                    <div id="cases-list" class="cases-list">
-                        <div class="app-loading">
-                            <div class="loading-spinner"></div>
-                            <span>Loading cases...</span>
-                        </div>
-                    </div>
-                    
-                    <button id="btn-add-case" class="btn btn-fab" title="Add Case">
-                        <span class="icon">+</span>
-                    </button>
-                </div>
-            </div>
-        """.trimIndent()
-        
-        attachEventListeners()
-    }
-    
-    private fun attachEventListeners() {
-        val btnBack = document.getElementById("btn-back") as? HTMLButtonElement
-        val btnSync = document.getElementById("btn-sync") as? HTMLButtonElement
-        val btnAddCase = document.getElementById("btn-add-case") as? HTMLButtonElement
-        
-        btnBack?.addEventListener("click", {
-            finish()
-        })
-        
-        btnSync?.addEventListener("click", {
-            syncCases()
-        })
-        
-        btnAddCase?.addEventListener("click", {
-            addNewCase()
-        })
-        
-        // Filter buttons
-        val btnFilterAll = document.getElementById("filter-all") as? HTMLButtonElement
-        val btnFilterComplete = document.getElementById("filter-complete") as? HTMLButtonElement
-        val btnFilterPartial = document.getElementById("filter-partial") as? HTMLButtonElement
-        
-        btnFilterAll?.addEventListener("click", {
-            filterCases("all")
-        })
-        btnFilterComplete?.addEventListener("click", {
-            filterCases("complete")
-        })
-        btnFilterPartial?.addEventListener("click", {
-            filterCases("partial")
-        })
-        
-        // Search listener
-        val searchInput = document.getElementById("search-cases") as? org.w3c.dom.HTMLInputElement
-        searchInput?.addEventListener("input", {
-            val query = searchInput.value
-            filterBySearch(query)
-        })
-    }
-    
-    private fun initializeEngineAndLoadCases() {
+
+        val sync = iconButton("toolbar-action-btn", Icons.SYNC, "Synchronize") { synchronize() }.apply {
+            id = "btn-sync"
+            setVisible(false)
+        }
+
+        val add = button("btn btn-fab", "+", "New Case") { addCase() }.apply {
+            id = "btn-add-case"
+            setVisible(false)
+        }
+
+        val filters = Filter.entries.associateWith { which ->
+            button("btn btn-filter", which.name) { showFilter(which) }.apply { id = "filter-${which.name.lowercase()}" }
+        }
+
+        val body = div("activity-content") {
+            add(
+                div("case-list-toolbar") {
+                    add(
+                        div("search-bar") {
+                            add(textInput("search") {
+                                id = "search-cases"
+                                placeholder = "Search cases..."
+                                setAttribute("aria-label", "Search cases")
+                                on("input") {
+                                    searchText = value.trim()
+                                    renderCases()
+                                }
+                            })
+                        },
+                        div("filter-buttons") { filters.values.forEach { add(it) } },
+                    )
+                },
+                list,
+                add,
+            )
+        }
+
+        app.clear()
+        app.add(
+            div("activity case-list-activity") {
+                add(
+                    div("toolbar") {
+                        add(
+                            iconButton("toolbar-back-btn", Icons.BACK, "Back") { close() }.apply { id = "btn-back" },
+                            title,
+                            div("toolbar-menu") { add(sync, menuButton("Options", ::menuItems)) },
+                        )
+                    },
+                    body,
+                )
+            },
+        )
+
+        titleElement = title
+        casesElement = list
+        content = body
+        addButton = add
+        syncButton = sync
+        filterButtons = filters
+        showFilter(filter)
+
         scope.launch {
             try {
-                println("[CaseListActivity] Initializing engine for $pffFilename")
-                
-                engineService = CSProEngineService.getInstance()
-                println("[CaseListActivity] Got engine service instance")
-                val initialized = engineService?.initialize() ?: false
-                println("[CaseListActivity] Engine initialized: $initialized")
-                
-                if (!initialized) {
-                    showError("Failed to initialize CSPro engine")
-                    return@launch
-                }
-                
-                println("[CaseListActivity] Adding listener...")
-                engineService?.addListener(this@CaseListActivity)
-                println("[CaseListActivity] Listener added")
-                
-                val pff = pffFilename
-                println("[CaseListActivity] PFF filename: $pff")
-                if (!pff.isNullOrEmpty() && pff != "Unknown.pff") {
-                    // Check if the application is already open
-                    val alreadyOpen = engineService?.isApplicationOpen() ?: false
-                    println("[CaseListActivity] Application already open: $alreadyOpen")
-                    
-                    val opened = if (alreadyOpen) {
-                        // App is already open, just use it
-                        println("[CaseListActivity] Reusing already open application")
-                        true
-                    } else {
-                        // Need to open the application
-                        println("[CaseListActivity] Calling openApplication...")
-                        val result = engineService?.openApplication(pff) ?: false
-                        println("[CaseListActivity] openApplication returned: $result")
-                        result
-                    }
-                    
-                    if (opened) {
-                        println("[CaseListActivity] Setting isEngineInitialized = true")
-                        isEngineInitialized = true
-                        
-                        // Update sync button visibility based on engine capability
-                        updateSyncButtonVisibility()
-                        
-                        println("[CaseListActivity] About to call loadCases()...")
-                        loadCases()
-                        println("[CaseListActivity] loadCases() returned")
-                    } else {
-                        showError("Failed to open application: $pff")
-                    }
-                } else {
-                    showError("No application file specified")
-                }
-            } catch (e: Exception) {
-                println("[CaseListActivity] Init error: $e")
-                e.printStackTrace()
-                showError("Initialization error: ${e.message}")
-            } catch (t: Throwable) {
-                println("[CaseListActivity] Init throwable: $t")
-                t.printStackTrace()
-                showError("Initialization error: ${t.message}")
+                open()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                println("[CaseListActivity] The application could not be opened: ${e.describeForLog()}")
+                fail(e.message ?: "The application could not be opened.")
             }
         }
     }
-    
-    private suspend fun loadCases() {
-        try {
-            println("[CaseListActivity] loadCases() starting...")
-            if (!isEngineInitialized) {
-                println("[CaseListActivity] Engine not initialized, returning")
-                return
-            }
-            
-            println("[CaseListActivity] Fetching cases from engine...")
-            val caseSummaries = engineService?.getSequentialCaseIds() ?: emptyList()
-            println("[CaseListActivity] Got ${caseSummaries.size} cases")
-            
-            cases.clear()
-            cases.addAll(caseSummaries)
-            
-            println("[CaseListActivity] Calling renderCasesList...")
-            renderCasesList()
-            println("[CaseListActivity] renderCasesList done")
-        } catch (e: Exception) {
-            println("[CaseListActivity] Error loading cases: $e")
-            e.printStackTrace()
-            showError("Failed to load cases")
-        }
-    }
-    
-    private fun renderCasesList() {
-        val casesList = document.getElementById("cases-list") as? HTMLDivElement ?: return
-        
-        if (cases.isEmpty()) {
-            casesList.innerHTML = """
-                <div class="no-apps-message">
-                    No cases found for this application.<br>
-                    Tap the + button to add a new case.
-                </div>
-            """.trimIndent()
+
+    // ------------------------------------------------------------------------------------------------
+    // opening and closing the application
+    // ------------------------------------------------------------------------------------------------
+
+    private suspend fun open() {
+        if (!engine.initialize()) {
+            fail(engine.lastError ?: "The CSPro engine could not be loaded.")
             return
         }
-        
-        // Match Android cases_list_item_layout.xml structure:
-        // - Left color indicator (red for partial, transparent for complete)
-        // - Case ID text
-        // - Case note (if present)
-        val html = cases.joinToString("") { case ->
-            // Use GetTrimmedKeyForDisplay logic: show label if available, otherwise key
-            val displayText = when {
-                case.label.isNotBlank() -> case.label.trim()
-                case.questionnaireId.isNotBlank() -> case.questionnaireId.trim()
-                case.caseIds.isNotEmpty() -> case.caseIds.joinToString("-")
-                else -> "(No ID)"
+
+        val returningFromEntry = entryLaunchedFor == pffPath && engine.isApplicationOpen() && engine.applicationPath == pffPath
+        val entryWasStartedByPff = entryStartedByPff
+
+        entryLaunchedFor = null
+        entryStartedByPff = false
+
+        if (returningFromEntry) {
+            setTitle(engine.getApplicationDescription())
+
+            // stop(1) in logic closes the application; so does a case that the PFF named, when the PFF
+            // says that there is no list to come back to
+            if (engine.getStopCode() == 1 || (entryWasStartedByPff && engine.doNotShowCaseListing())) {
+                closeApplication()
+            } else {
+                showCases()
             }
-            // Android uses RED indicator for partial (incomplete) cases
-            val statusIndicatorClass = if (case.partialSave) "status-partial" else "status-complete"
-            val noteHtml = if (case.hasNotes) "<div class='case-note'>📝 Notes</div>" else ""
-            val caseIdForData = case.questionnaireId.ifBlank { case.caseIds.joinToString("-") }
-            
-            """
-            <div class="case-card" data-case-id="$caseIdForData" data-case-position="${case.questionnaireId}">
-                <div class="case-status-indicator $statusIndicatorClass"></div>
-                <div class="case-info">
-                    <h3 class="case-label">$displayText</h3>
-                    $noteHtml
-                </div>
-                <div class="case-actions-menu">
-                    <button class="btn-case-action" data-action="modify" data-case-id="$caseIdForData" title="Modify">✎</button>
-                    <button class="btn-case-action" data-action="view" data-case-id="$caseIdForData" title="View">👁</button>
-                    <button class="btn-case-action action-danger" data-action="delete" data-case-id="$caseIdForData" title="Delete">🗑</button>
-                </div>
-            </div>
-            """.trimIndent()
+
+            return
         }
-        
-        casesList.innerHTML = html
-        
-        // Attach action listeners
-        val actionButtons = casesList.querySelectorAll(".btn-case-action")
-        for (i in 0 until jsNodeListLength(actionButtons)) {
-            val btn = jsNodeListItem(actionButtons, i) as? HTMLButtonElement ?: continue
-            val action = btn.getAttribute("data-action")
-            val caseId = btn.getAttribute("data-case-id") ?: ""
-            val case = cases.find { it.questionnaireId == caseId } ?: continue
-            
-            btn.addEventListener("click", {
-                when (action) {
-                    "modify" -> modifyCase(case)
-                    "view" -> viewCase(case)
-                    "delete" -> deleteCase(case)
+
+        // an application that another screen left open
+        if (engine.isApplicationOpen()) engine.endApplication()
+
+        if (!engine.openApplication(pffPath)) {
+            fail("There was an error and CSEntry could not open ${pffPath.substringAfterLast('/')}.")
+            return
+        }
+
+        setTitle(engine.getApplicationDescription())
+
+        if (!engine.useHtmlDialogs() && engine.getAskOpIDFlag() && !askOperatorId()) {
+            closeApplication()
+            return
+        }
+
+        // the PFF can say what case to work with
+        if (engine.queryPffStartMode().action != PffStartModeParameter.NO_ACTION) {
+            launchEntry(mode = null, startedByPff = true)
+            return
+        }
+
+        if (engine.getCaseListingLockFlag()) {
+            DialogHelper.showAlertAsync(
+                "Application Startup Error",
+                "With the case listing locked, you must specify what case to work with in the PFF file's StartMode or Key attribute.",
+            )
+            closeApplication()
+            return
+        }
+
+        showCases()
+    }
+
+    // Asks for the operator ID when the PFF gives none. False when the user gave none either.
+    private suspend fun askOperatorId(): Boolean {
+        var operatorId = engine.getOpIDFromPff()
+
+        while (operatorId.isBlank()) {
+            operatorId = DialogHelper.prompt("Operator ID", description = "Enter Your Operator ID") ?: return false
+
+            if (operatorId.isBlank()) DialogHelper.showAlertAsync("Operator ID", "You cannot enter a blank operator ID.")
+        }
+
+        engine.setOperatorId(operatorId)
+        return true
+    }
+
+    private suspend fun fail(message: String) {
+        if (leaving) return
+
+        DialogHelper.showAlertAsync("Application Startup Error", message)
+        closeApplication()
+    }
+
+    /** Closes the application, and runs the one that its logic asked for (execpff) or shows the applications. */
+    private suspend fun closeApplication() {
+        if (leaving) return
+
+        leaving = true
+        ready = false
+        content?.setInert(true)
+
+        attempt("The application could not be closed") { engine.endApplication() }
+
+        ApplicationLauncher.afterApplicationEnded()
+    }
+
+    private fun close() {
+        if (leaving || busy) return
+        scope.launch { closeApplication() }
+    }
+
+    // ------------------------------------------------------------------------------------------------
+    // the list
+    // ------------------------------------------------------------------------------------------------
+
+    private fun showCases() {
+        ready = true
+        startableLevels = engine.getStartableLevelIndexes().map { it to engine.getLevelLabel(it) }
+
+        addButton?.setVisible(!engine.getAddLockFlag())
+        syncButton?.setVisible(engine.hasSync())
+
+        loadCases()
+    }
+
+    private fun loadCases() {
+        cases = runCatching { engine.getSequentialCaseIds() }
+            .onFailure { println("[CaseListActivity] The cases could not be read: ${it.describeForLog()}") }
+            .getOrDefault(emptyList())
+
+        val description = engine.getApplicationDescription().ifEmpty { "CSEntry" }
+        setTitle(if (cases.size == 1) "$description - 1 Case" else "$description - ${cases.size} Cases")
+
+        renderCases()
+    }
+
+    private fun displayText(case: CaseSummary): String = case.getTrimmedKeyForDisplay(showCaseLabels).ifEmpty { "(blank)" }
+
+    private fun visibleCases(): List<CaseSummary> {
+        var shown = when (filter) {
+            Filter.All -> cases
+            Filter.Complete -> cases.filter { !it.partialSave }
+            Filter.Partial -> cases.filter { it.partialSave }
+        }
+
+        if (searchText.isNotEmpty()) {
+            shown = shown.filter { displayText(it).contains(searchText, ignoreCase = true) || it.caseNote.contains(searchText, ignoreCase = true) }
+        }
+
+        if (sortAlphabetically) shown = shown.sortedBy { displayText(it).lowercase() }
+
+        return shown
+    }
+
+    private fun renderCases() {
+        val list = casesElement ?: return
+        if (!ready) return
+
+        list.clear()
+
+        val shown = visibleCases()
+
+        if (shown.isEmpty()) {
+            list.add(div("no-apps-message") {
+                textContent = when {
+                    cases.isEmpty() && engine.getAddLockFlag() -> "The data file has no cases."
+                    cases.isEmpty() -> "The data file has no cases. Use the + button to add one."
+                    else -> "No case matches."
                 }
             })
+            return
         }
-        
-        // Also make the card clickable (defaults to modify)
-        val cards = casesList.querySelectorAll(".case-card")
-        for (i in 0 until jsNodeListLength(cards)) {
-            val card = jsNodeListItem(cards, i) as? HTMLElement ?: continue
-            val caseId = card.getAttribute("data-case-id") ?: ""
-            val case = cases.find { it.questionnaireId == caseId } ?: continue
-            
-            card.addEventListener("click", { e ->
-                // Only if didn't click an action button
-                if ((e.target as? HTMLElement)?.closest(".btn-case-action") == null) {
-                    modifyCase(case)
-                }
-            })
+
+        // the level of a case is shown when cases can be of more than one level
+        val showLevels = startableLevels.size > 1 || cases.any { it.levelIndex != 0 }
+        val canView = !engine.getViewLockFlag()
+        val canInsert = !engine.getAddLockFlag()
+        val canDelete = !engine.getDeleteLockFlag()
+
+        for (case in shown) {
+            val name = displayText(case)
+
+            val card = div("case-card") {
+                add(
+                    // a case that was saved unfinished has a red mark, as on Android
+                    div(if (case.partialSave) "case-status-indicator status-partial" else "case-status-indicator status-complete"),
+                    div("case-info") {
+                        add(heading(3, name, "case-label"))
+                        if (case.partialSave) add(span("badge badge-partial", "Partial"))
+                        if (showLevels && case.levelLabel.isNotEmpty()) add(span("badge", case.levelLabel))
+                        if (case.caseNote.isNotBlank()) add(div("case-note") { textContent = case.caseNote })
+                    },
+                    div("case-actions-menu") {
+                        if (canView) add(caseButton(Icons.VIEW, "View \"$name\"") { viewCase(case) })
+                        if (canInsert) add(caseButton(Icons.ADD, "Insert a case before \"$name\"") { insertCase(case) })
+                        if (canDelete) add(caseButton(Icons.DELETE, "Delete \"$name\"", "action-danger") { deleteCase(case) })
+                    },
+                )
+            }
+
+            card.actsAsButton()
+            card.setAttribute("aria-label", "Modify \"$name\"")
+            card.onClick { modifyCase(case) }
+
+            list.add(card)
         }
     }
-    
-    private fun addNewCase() {
-        println("[CaseListActivity] Add new case")
-        startActivity("EntryActivity", mapOf(
-            "startMode" to "Add",
-            "filename" to (pffFilename ?: "")
-        ))
+
+    private fun caseButton(icon: String, title: String, extraClass: String = "", action: () -> Unit): HTMLElement =
+        iconButton(if (extraClass.isEmpty()) "btn-case-action" else "btn-case-action $extraClass", icon, title, size = 20) { event ->
+            // the card itself opens the case
+            event.stopPropagation()
+            action()
+        }.apply {
+            // Enter on the button is not Enter on the card
+            onKeyDown { it.stopPropagation() }
+        }
+
+    private fun showFilter(which: Filter) {
+        filter = which
+
+        for ((key, button) in filterButtons) {
+            if (key == which) button.classList.add("active") else button.classList.remove("active")
+        }
+
+        renderCases()
     }
-    
-    private fun modifyCase(case: CaseSummary) {
-        println("[CaseListActivity] Modify case: ${case.questionnaireId}, position: ${case.positionInRepository}")
-        startActivity("EntryActivity", mapOf(
-            "startMode" to "Modify",
-            "caseId" to case.questionnaireId,
-            "casePosition" to case.positionInRepository,
-            "filename" to (pffFilename ?: "")
-        ))
-    }
-    
-    private fun viewCase(case: CaseSummary) {
-        println("[CaseListActivity] View case: ${case.questionnaireId}, position: ${case.positionInRepository}")
-        startActivity("EntryActivity", mapOf(
-            "startMode" to "View",
-            "caseId" to case.questionnaireId,
-            "casePosition" to case.positionInRepository,
-            "caseId" to case.questionnaireId,
-            "filename" to (pffFilename ?: "")
-        ))
-    }
-    
-    private fun deleteCase(case: CaseSummary) {
-        scope.launch {
-            val confirmed = DialogHelper.showYesNoAsync("Delete Case", "Are you sure you want to delete case '${case.label}'?")
-            if (confirmed) {
-                try {
-                    // In real app, we need case position. For now mock deletion
-                    // engineService?.deleteCase(...) 
-                    println("[CaseListActivity] Delete case: ${case.questionnaireId}")
-                    cases.removeAll { it.questionnaireId == case.questionnaireId }
-                    renderCasesList()
-                } catch (e: Exception) {
-                    DialogHelper.showError("Delete Failed", "Failed to delete case: ${e.message}")
-                }
+
+    private fun menuItems(): List<MenuItem> {
+        if (!ready) return emptyList()
+
+        val items = mutableListOf<MenuItem>()
+
+        items += MenuItem(if (sortAlphabetically) "\u2713 Sort Alphabetically" else "Sort Alphabetically") {
+            sortAlphabetically = !sortAlphabetically
+            renderCases()
+        }
+
+        items += MenuItem(if (showCaseLabels) "\u2713 Show Case Labels" else "Show Case Labels") {
+            showCaseLabels = !showCaseLabels
+            renderCases()
+        }
+
+        if (engine.hasSync()) {
+            items += MenuItem.DIVIDER
+            items += MenuItem("Synchronize") { synchronize() }
+        }
+
+        if (CSProEngineService.getSystemSettingBoolean("CSEntry.Menu.Help", true)) {
+            items += MenuItem.DIVIDER
+            items += MenuItem("Help") {
+                window.open(CSProEngineService.getSystemSettingString("CSEntry.Setting.HelpUrl", HELP_URL), "_blank", "noopener")
             }
         }
+
+        return items
     }
-    
-    private fun syncCases() {
+
+    // ------------------------------------------------------------------------------------------------
+    // what is done with a case
+    // ------------------------------------------------------------------------------------------------
+
+    // Has the engine do something, with the screen out of use meanwhile, and reports what goes wrong.
+    private fun work(action: suspend () -> Unit) {
+        if (!ready || busy || leaving) return
+
+        busy = true
+        content?.setInert(true)
+
         scope.launch {
             try {
-                println("[CaseListActivity] Syncing...")
-                DialogHelper.showInfo("Sync", "Starting synchronization...")
-                val success = engineService?.syncApp() ?: false
-                if (success) {
-                    DialogHelper.showSuccess("Sync", "Sync completed successfully")
-                    loadCases()
-                } else {
-                    DialogHelper.showError("Sync", "Sync failed. Check server connection and try again.")
-                }
-            } catch (e: Exception) {
-                DialogHelper.showError("Sync Error", "Sync error: ${e.message}")
+                action()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                println("[CaseListActivity] The engine reported an error: ${e.describeForLog()}")
+                DialogHelper.showAlertAsync("CSEntry", e.message ?: "The engine reported an error.")
+            } finally {
+                busy = false
+                if (!leaving) content?.setInert(false)
             }
         }
     }
-    
-    private suspend fun updateSyncButtonVisibility() {
-        val btnSync = document.getElementById("btn-sync") as? HTMLElement
-        val hasSync = engineService?.hasSync() ?: false
-        println("[CaseListActivity] hasSync = $hasSync")
-        if (btnSync != null) {
-            btnSync.style.display = if (hasSync) "inline-flex" else "none"
+
+    // The level of a new case: asked for when cases can start at more than one level. Null when the user chose none.
+    private suspend fun chooseLevel(preferredLevelIndex: Int?): Int? {
+        if (startableLevels.size <= 1) return startableLevels.firstOrNull()?.first ?: 0
+
+        // the level that is expected comes first
+        val ordered = startableLevels.sortedBy { if (it.first == preferredLevelIndex) 0 else 1 }
+        val chosen = DialogHelper.choose("Level of the new case", ordered.map { it.second.ifEmpty { "Level ${it.first + 1}" } })
+
+        return ordered.getOrNull(chosen)?.first
+    }
+
+    private fun addCase() = work {
+        if (engine.getAddLockFlag()) return@work
+
+        val levelIndex = chooseLevel(lastAddedLevelIndex) ?: return@work
+        lastAddedLevelIndex = levelIndex
+
+        launchEntry(EntryActivity.MODE_ADD, levelIndex = levelIndex)
+    }
+
+    private fun insertCase(case: CaseSummary) = work {
+        val levelIndex = chooseLevel(case.levelIndex) ?: return@work
+        lastAddedLevelIndex = levelIndex
+
+        launchEntry(EntryActivity.MODE_INSERT, case.positionInRepository, levelIndex)
+    }
+
+    private fun modifyCase(case: CaseSummary) = work {
+        if (engine.getModifyLockFlag()) {
+            DialogHelper.showAlertAsync("CSEntry", "You do not have permission to modify cases.")
+        } else {
+            launchEntry(EntryActivity.MODE_MODIFY, case.positionInRepository)
         }
     }
-    
-    private fun filterCases(filter: String) {
-        // Update UI active state
-        val filters = listOf("all", "complete", "partial")
-        filters.forEach { f ->
-            document.getElementById("filter-$f")?.classList?.remove("active")
+
+    /** Shows the case as a questionnaire that cannot be changed; the engine shows it in its own window. */
+    private fun viewCase(case: CaseSummary) = work {
+        engine.viewCase(case.positionInRepository)
+    }
+
+    private fun deleteCase(case: CaseSummary) = work {
+        val name = displayText(case)
+
+        if (!DialogHelper.showYesNoAsync("Delete", "Are you sure that you want to delete \"$name?\"")) return@work
+
+        if (engine.deleteCase(case.positionInRepository)) {
+            loadCases()
+            DialogHelper.showAlertAsync("Delete", "\"$name\" was successfully deleted.")
+        } else {
+            DialogHelper.showAlertAsync("Delete", "There was an error deleting \"$name.\"")
         }
-        document.getElementById("filter-$filter")?.classList?.add("active")
-        
-        // TODO: Filter logic
     }
-    
-    private fun filterBySearch(query: String) {
-        // TODO: Search logic
+
+    private fun synchronize() = work {
+        if (engine.syncApp()) {
+            loadCases()
+            DialogHelper.showAlertAsync("Synchronize", "Synchronization successful")
+        }
     }
-    
-    private fun showError(message: String) {
-        val casesList = document.getElementById("cases-list") as? HTMLDivElement ?: return
-        casesList.innerHTML = """
-            <div class="error-state">
-                <p class="error-message">$message</p>
-                <button id="btn-retry" class="btn btn-primary">Retry</button>
-            </div>
-        """.trimIndent()
-        
-        document.getElementById("btn-retry")?.addEventListener("click", {
-            initializeEngineAndLoadCases()
+
+    private fun launchEntry(mode: String?, position: Double? = null, levelIndex: Int = 0, startedByPff: Boolean = false) {
+        leaving = true
+        entryLaunchedFor = pffPath
+        entryStartedByPff = startedByPff
+
+        ActivityRouter.navigateTo("EntryActivity", buildMap {
+            put(EntryActivity.EXTRA_FILENAME, pffPath)
+            put(EntryActivity.EXTRA_LEVEL_INDEX, levelIndex)
+            if (mode != null) put(EntryActivity.EXTRA_START_MODE, mode)
+            if (position != null) put(EntryActivity.EXTRA_CASE_POSITION, position)
         })
     }
-    
-    // EngineEventListener implementation
-    override fun onRefreshPage() {
-        if (!isResumed) return
-        scope.launch { loadCases() }
-    }
-    
-    override fun onError(message: String) {
-        DialogHelper.showError("Engine Error", message)
-    }
-    
-    override fun onApplicationClosed() {
-        // Only respond if we're the active/resumed activity
-        if (!isResumed) return
-        finish()
-    }
-    
-    override fun onCaseListUpdated() {
-        if (!isResumed) return
-        scope.launch { loadCases() }
-    }
-    
-    override fun setTitle(title: String) {
-        document.title = title
-    }
-    
-    override fun startActivity(activityClass: String, extras: Map<String, Any>?) {
-        ActivityRouter.navigateTo(activityClass, extras)
-    }
-    
-    override fun finish() {
-        // Guard against multiple finish() calls
-        if (isFinishing) return
-        isFinishing = true
-        
-        scope.launch {
-            // Remove listener FIRST to prevent recursive calls when endApplication triggers notifications
-            engineService?.removeListener(this@CaseListActivity)
-            
-            // Close the application when going back to ApplicationsListActivity
-            if (isEngineInitialized) {
-                println("[CaseListActivity] Closing application before finish...")
-                engineService?.endApplication()
-            }
-            onDestroy()
-            container?.innerHTML = ""
-            ActivityRouter.goBack()
-        }
+
+    // ------------------------------------------------------------------------------------------------
+    // the activity
+    // ------------------------------------------------------------------------------------------------
+
+    /** The Back button of the browser closes the application, as the arrow of the toolbar does. */
+    override fun onBackPressed(): Boolean {
+        // the screen leaves by itself when the engine has closed the application
+        close()
+        return false
     }
 
     override fun onDestroy() {
-        // ActivityRouter swaps activities by calling onDestroy() directly.
-        // Make sure we unregister so we don't keep refreshing in the background.
-        engineService?.removeListener(this)
+        scope.cancel()
         super.onDestroy()
+    }
+
+    override fun setTitle(title: String) {
+        document.title = title
+        titleElement?.textContent = title
+    }
+
+    override fun startActivity(activityClass: String, extras: Map<String, Any>?) {
+        ActivityRouter.navigateTo(activityClass, extras)
+    }
+
+    override fun finish() = close()
+
+    companion object {
+        private const val HELP_URL = "https://www.census.gov/data/software/cspro/documentation/android-user-guide.html"
+
+        // What has to outlast this screen: it is built anew each time the entry screen gives way to it.
+
+        /** The PFF of the application whose entry screen was opened from here. */
+        private var entryLaunchedFor: String? = null
+
+        /** The entry screen was opened because the PFF names the case to work with, not from the list. */
+        private var entryStartedByPff = false
+
+        // how the user likes the list
+        private var sortAlphabetically = false
+        private var showCaseLabels = true
+        private var lastAddedLevelIndex: Int? = null
     }
 }

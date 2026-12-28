@@ -1,0 +1,318 @@
+{
+  "software": "CSPro",
+  "version": 8.1,
+  "fileType": "dictionary",
+  "name": "LEVELS_DICT",
+  "labels": [
+    {
+      "text": "Households and people",
+      "language": "EN"
+    },
+    {
+      "text": "Ménages et personnes",
+      "language": "FR"
+    }
+  ],
+  "languages": [
+    {
+      "name": "EN",
+      "label": "English"
+    },
+    {
+      "name": "FR",
+      "label": "Français"
+    }
+  ],
+  "readOptimization": true,
+  "recordType": {
+    "start": 1,
+    "length": 1
+  },
+  "defaults": {
+    "decimalMark": true,
+    "zeroFill": false
+  },
+  "relativePositions": true,
+  "levels": [
+    {
+      "name": "LV_HOUSEHOLD_LEVEL",
+      "labels": [
+        {
+          "text": "Household",
+          "language": "EN"
+        },
+        {
+          "text": "Ménage",
+          "language": "FR"
+        }
+      ],
+      "ids": {
+        "items": [
+          {
+            "name": "LV_REGION",
+            "labels": [
+              {
+                "text": "Region",
+                "language": "EN"
+              },
+              {
+                "text": "Région",
+                "language": "FR"
+              }
+            ],
+            "contentType": "numeric",
+            "start": 2,
+            "length": 1,
+            "zeroFill": true
+          },
+          {
+            "name": "LV_HOUSEHOLD",
+            "labels": [
+              {
+                "text": "Household number",
+                "language": "EN"
+              },
+              {
+                "text": "Numéro du ménage",
+                "language": "FR"
+              }
+            ],
+            "contentType": "numeric",
+            "start": 3,
+            "length": 3,
+            "zeroFill": true
+          }
+        ]
+      },
+      "records": [
+        {
+          "name": "LV_HOUSE_REC",
+          "labels": [
+            {
+              "text": "Housing",
+              "language": "EN"
+            },
+            {
+              "text": "Logement",
+              "language": "FR"
+            }
+          ],
+          "recordType": "1",
+          "occurrences": {
+            "required": true,
+            "maximum": 1
+          },
+          "items": [
+            {
+              "name": "LV_ADDRESS",
+              "labels": [
+                {
+                  "text": "Address",
+                  "language": "EN"
+                },
+                {
+                  "text": "Adresse",
+                  "language": "FR"
+                }
+              ],
+              "contentType": "alpha",
+              "length": 20
+            },
+            {
+              "name": "LV_ROOMS",
+              "labels": [
+                {
+                  "text": "Number of rooms",
+                  "language": "EN"
+                },
+                {
+                  "text": "Nombre de pièces",
+                  "language": "FR"
+                }
+              ],
+              "contentType": "numeric",
+              "length": 2,
+              "zeroFill": false,
+              "capture": {
+                "type": "radioButton"
+              },
+              "valueSets": [
+                {
+                  "name": "LV_ROOMS_VS1",
+                  "labels": [
+                    {
+                      "text": "Number of rooms",
+                      "language": "EN"
+                    },
+                    {
+                      "text": "Nombre de pièces",
+                      "language": "FR"
+                    }
+                  ],
+                  "values": [
+                    {
+                      "labels": [
+                        {
+                          "text": "One room",
+                          "language": "EN"
+                        },
+                        {
+                          "text": "Une pièce",
+                          "language": "FR"
+                        }
+                      ],
+                      "pairs": [
+                        {
+                          "value": "1"
+                        }
+                      ]
+                    },
+                    {
+                      "labels": [
+                        {
+                          "text": "Two rooms",
+                          "language": "EN"
+                        },
+                        {
+                          "text": "Deux pièces",
+                          "language": "FR"
+                        }
+                      ],
+                      "pairs": [
+                        {
+                          "value": "2"
+                        }
+                      ]
+                    },
+                    {
+                      "labels": [
+                        {
+                          "text": "Three rooms or more",
+                          "language": "EN"
+                        },
+                        {
+                          "text": "Trois pièces ou plus",
+                          "language": "FR"
+                        }
+                      ],
+                      "pairs": [
+                        {
+                          "value": "3"
+                        }
+                      ]
+                    },
+                    {
+                      "labels": [
+                        {
+                          "text": "Refused",
+                          "language": "EN"
+                        },
+                        {
+                          "text": "Refus",
+                          "language": "FR"
+                        }
+                      ],
+                      "special": "REFUSED",
+                      "pairs": [
+                        {
+                          "value": "99"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "LV_PERSON_LEVEL",
+      "labels": [
+        {
+          "text": "Person",
+          "language": "EN"
+        },
+        {
+          "text": "Personne",
+          "language": "FR"
+        }
+      ],
+      "ids": {
+        "items": [
+          {
+            "name": "LV_PERSON",
+            "labels": [
+              {
+                "text": "Person number",
+                "language": "EN"
+              },
+              {
+                "text": "Numéro de la personne",
+                "language": "FR"
+              }
+            ],
+            "contentType": "numeric",
+            "start": 6,
+            "length": 2,
+            "zeroFill": true
+          }
+        ]
+      },
+      "records": [
+        {
+          "name": "LV_PERSON_REC",
+          "labels": [
+            {
+              "text": "Person",
+              "language": "EN"
+            },
+            {
+              "text": "Personne",
+              "language": "FR"
+            }
+          ],
+          "recordType": "2",
+          "occurrences": {
+            "required": true,
+            "maximum": 1
+          },
+          "items": [
+            {
+              "name": "LV_NAME",
+              "labels": [
+                {
+                  "text": "Name",
+                  "language": "EN"
+                },
+                {
+                  "text": "Nom",
+                  "language": "FR"
+                }
+              ],
+              "contentType": "alpha",
+              "length": 20
+            },
+            {
+              "name": "LV_AGE",
+              "labels": [
+                {
+                  "text": "Age",
+                  "language": "EN"
+                },
+                {
+                  "text": "Âge",
+                  "language": "FR"
+                }
+              ],
+              "contentType": "numeric",
+              "length": 3,
+              "zeroFill": false
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

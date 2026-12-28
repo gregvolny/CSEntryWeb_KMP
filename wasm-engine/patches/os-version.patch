@@ -1,0 +1,25 @@
+diff --git a/cspro/zToolsO/Tools.cpp b/cspro/zToolsO/Tools.cpp
+index 318162f..2d332d3 100644
+--- a/cspro/zToolsO/Tools.cpp
++++ b/cspro/zToolsO/Tools.cpp
+@@ -14,6 +14,11 @@
+ #include <zPlatformO/PlatformInterface.h>
+ #endif
+ 
++#ifdef WASM
++// defined by the web port: what the page that hosts the engine says that it runs on
++namespace WebPlatform { std::string GetVersionNumber(); }
++#endif
++
+ 
+ template<>
+ CLASS_DECL_ZTOOLSO TextEncoding GetEncodingFromBOM(const int iFileHandle)
+@@ -1084,7 +1089,7 @@ const OperatingSystemDetails& GetOperatingSystemDetails()
+         details.version_number = PlatformInterface::GetInstance()->GetVersionNumber();
+ 
+ #elif defined(WASM)
+-        details.version_number = "WASM_TODO";
++        details.version_number = WebPlatform::GetVersionNumber();
+ 
+ #else
+         static_assert(false);

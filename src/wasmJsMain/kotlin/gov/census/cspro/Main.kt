@@ -1,93 +1,73 @@
 package gov.census.cspro
 
+import gov.census.cspro.engine.CSProEngineService
 import gov.census.cspro.ui.ActivityRouter
-import gov.census.cspro.storage.OpfsService
-import gov.census.cspro.engine.dialogs.WasmDialogBridge
-import gov.census.cspro.engine.events.WasmEventBridge
-import gov.census.cspro.engine.QuestionTextJsBridge
+import gov.census.cspro.ui.add
+import gov.census.cspro.ui.button
+import gov.census.cspro.ui.clear
+import gov.census.cspro.ui.div
+import gov.census.cspro.ui.heading
+import gov.census.cspro.ui.paragraph
+import gov.census.cspro.ui.span
+import gov.census.cspro.util.describeForLog
 import kotlinx.browser.document
 import kotlinx.browser.window
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.launch
+import org.w3c.dom.HTMLElement
 
-/**
- * Main entry point for CSEntry Web Application (Kotlin/Wasm)
- * Initializes OPFS and launches the ActivityRouter to handle navigation
- */
+// CSEntry for the web: the screens of CSEntry, written in Kotlin and compiled to WebAssembly, on top of the
+// CSPro engine, which is CSPro's own C++ compiled to WebAssembly.
+//
+// The page (public/index.html) loads the engine with wasm/csentryKMP-loader.js and then this program. The
+// program waits for the engine and shows the list of applications; from there on the screens take turns
+// (ui/ActivityRouter.kt).
 
 private val mainScope = MainScope()
 
 fun main() {
-    println("=".repeat(60))
-    println("CSEntry Web - Kotlin/Wasm Application")
-    println("=".repeat(60))
-    
-    // Start initialization immediately - don't wait for window.load
-    // since the module is loaded dynamically after page is ready
-    println("[CSEntry] Starting initialization...")
-    initializeApplication()
-}
-
-private fun initializeApplication() {
-    println("[CSEntry] Launching coroutine for async initialization...")
-    
     mainScope.launch {
         try {
-            println("[CSEntry] Coroutine started...")
-            
-            // Show loading indicator in app container
-            val appContainer = document.getElementById("app")
-            println("[CSEntry] App container found: ${appContainer != null}")
-            
-            if (appContainer != null) {
-                appContainer.innerHTML = "<div class='loading-state'><p>Initializing CSEntry...</p></div>"
-            }
-            
-            // Register WASM bridges EARLY - before any engine interaction
-            // This connects C++ WASM engine callbacks to Kotlin UI
-            println("[CSEntry] Registering WASM Dialog Bridge...")
-            WasmDialogBridge.register()
-            
-            println("[CSEntry] Registering WASM Event Bridge...")
-            WasmEventBridge.register()
-            
-            // Register Question Text JavaScript Bridge for QSF function calls
-            println("[CSEntry] Registering Question Text JS Bridge...")
-            QuestionTextJsBridge.register()
-            
-            // Initialize OPFS storage
-            println("[CSEntry] Initializing OPFS storage...")
-            val opfsAvailable = OpfsService.isAvailable()
-            println("[CSEntry] OPFS available: $opfsAvailable")
-            
-            if (opfsAvailable) {
-                val initialized = OpfsService.initialize()
-                println("[CSEntry] OPFS initialized: $initialized")
-            }
-            
-            // Initialize the Activity Router for navigation
-            println("[CSEntry] Initializing ActivityRouter...")
-            ActivityRouter.initialize()
-            
-            println("[CSEntry] Application initialized successfully!")
-            
+            start()
         } catch (e: Throwable) {
-            println("[CSEntry] EXCEPTION during initialization: $e")
-            println("[CSEntry] Exception message: ${e.message}")
-            
-            // Try to show error in UI
-            try {
-                document.getElementById("app")?.innerHTML = """
-                    <div class='error-state'>
-                        <h2>Initialization Error</h2>
-                        <p>${e.message ?: e.toString()}</p>
-                    </div>
-                """.trimIndent()
-            } catch (e2: Throwable) {
-                println("[CSEntry] Failed to update UI: $e2")
-            }
+            println("[CSEntry] CSEntry could not start: ${e.describeForLog()}")
+            showFailure(e.message ?: e.toString())
         }
     }
-    
-    println("[CSEntry] Coroutine launched (async)")
+}
+
+private suspend fun start() {
+    val app = document.getElementById("app") as? HTMLElement
+        ?: throw IllegalStateException("The page has no element with the id \"app\" to show CSEntry in.")
+
+    app.clear()
+    app.add(div("app-loading") { add(div("loading-spinner"), span(text = "Loading the CSPro engine...")) })
+
+    val engine = CSProEngineService.getInstance()
+
+    if (!engine.initialize()) {
+        showFailure(engine.lastError ?: "The CSPro engine could not be loaded.")
+        return
+    }
+
+    println("[CSEntry] CSPro engine ${CSProEngineService.getVersionDetailedString()} is ready.")
+
+    ActivityRouter.initialize()
+}
+
+// Says why CSEntry cannot be used: a browser without what the engine needs, or files that did not arrive.
+private fun showFailure(reason: String) {
+    val app = document.getElementById("app") as? HTMLElement ?: return
+
+    app.clear()
+    app.add(
+        div("error-state") {
+            setAttribute("role", "alert")
+            add(
+                heading(2, "CSEntry cannot run"),
+                paragraph(reason, "error-message"),
+                button("btn btn-primary", "Try again") { window.location.reload() },
+            )
+        },
+    )
 }

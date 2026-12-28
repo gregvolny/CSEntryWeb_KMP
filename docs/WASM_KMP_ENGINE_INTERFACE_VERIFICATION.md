@@ -1,485 +1,142 @@
-# CSPro WASM Engine ↔ KMP Interface Verification Report
+# How the Kotlin application uses the engine
 
-**Generated:** December 14, 2025  
-**Comparison Baseline:** CSEntryDroid JNI Implementation  
-**Target Platform:** Kotlin Multiplatform (WASM/JS)
+The screens of CSEntry Web are written in Kotlin and compiled to WebAssembly. The CSPro engine is another
+WebAssembly module, compiled from C++. The two do not share memory: the Kotlin application calls the engine's
+JavaScript functions and gets JSON back. This report describes that path and says which functions of the
+engine the application uses.
 
----
+The functions of the engine themselves are described in [ENGINE_API.md](ENGINE_API.md).
 
-## Executive Summary
+## The three files
 
-This report verifies the completeness of the CSPro WASM engine interfacing with Kotlin Multiplatform by comparing it against the reference Android JNI implementation in CSEntryDroid. The analysis covers the native engine interface, ActionInvoker integration, dialog handling, and platform communication patterns.
+| File in `src/wasmJsMain/kotlin/gov/census/cspro/` | Role |
+|---|---|
+| `platform/CSEntryRuntime.kt` | The only place where Kotlin reaches `window.CSEntry`. It waits for the engine, calls a function by name, and turns an error into an `EngineException`. |
+| `engine/CSProEngineService.kt` | One Kotlin function for each thing that a screen asks of the engine. It is the counterpart of `EngineInterface.java` of CSEntry for Android. |
+| `storage/EngineFiles.kt` | The engine's files: listing, reading, importing what the user chooses, downloading, deleting, and saving to the browser's storage. |
 
-| Category | Android (JNI) | KMP (WASM/Embind) | Status |
-|----------|---------------|-------------------|--------|
-| Core Engine Interface | ✅ 851 lines | ✅ 1111 lines | **COMPLETE** |
-| Native Bindings | ✅ 1015 lines JNI | ✅ 1656 lines Embind | **COMPLETE** |
-| ActionInvoker | ✅ 436 lines | ✅ 223 lines + bridges | **COMPLETE** |
-| Application Interface | ✅ 1197 lines | ✅ 800+ lines | **COMPLETE** |
-| Dialog Functions | ✅ 10+ functions | ✅ 10+ functions | **COMPLETE** |
+The screens (`ui/*.kt`) use `CSProEngineService` and `EngineFiles`. None of them calls JavaScript of the
+engine directly.
 
----
+## Calling a function
 
-## 1. Native Engine Interface Comparison
-
-### 1.1 Android JNI Architecture
-
-```
-┌─────────────────────────────────────────────────────────────────┐
-│ EngineInterface.java (851 lines)                                │
-│ - Java wrapper for native engine                                │
-│ - Singleton pattern with native reference                       │
-│ - Handles lifecycle, file management, media scanning            │
-└────────────────────────────────────────────────────────────────┘
-           │ JNI calls
-           ▼
-┌─────────────────────────────────────────────────────────────────┐
-│ gov_census_cspro_engine_EngineInterface_jni.cpp (1015 lines)   │
-│ - JNIEXPORT functions for each Java native method              │
-│ - Type conversion: jstring ↔ CString                           │
-│ - AndroidEngineInterface* pointer management                   │
-└────────────────────────────────────────────────────────────────┘
-           │ C++ calls
-           ▼
-┌─────────────────────────────────────────────────────────────────┐
-│ AndroidEngineInterface (CoreEntryEngineInterface)              │
-│ - Full CSPro engine implementation                              │
-│ - Application management, field navigation, case operations    │
-└────────────────────────────────────────────────────────────────┘
-```
-
-### 1.2 KMP WASM Architecture
-
-```
-┌─────────────────────────────────────────────────────────────────┐
-│ WasmEngineInterface.kt (1111 lines)                            │
-│ - Kotlin wrapper for WASM engine                               │
-│ - Singleton pattern with CSProWasmModule                       │
-│ - Handles async operations via coroutines                      │
-└────────────────────────────────────────────────────────────────┘
-           │ Promise-based JS interop
-           ▼
-┌─────────────────────────────────────────────────────────────────┐
-│ WASMBindings.cpp (1656 lines)                                  │
-│ - Emscripten Embind bindings for CSProEngine class             │
-│ - Type conversion: std::string (UTF-8) ↔ CString               │
-│ - JSPI async() markers for suspending operations               │
-└────────────────────────────────────────────────────────────────┘
-           │ C++ calls
-           ▼
-┌─────────────────────────────────────────────────────────────────┐
-│ WasmApplicationInterface (CoreEntryEngineInterface)            │
-│ - Same CSPro engine implementation                              │
-│ - Web-specific: OPFS, JavaScript callbacks, Asyncify           │
-└────────────────────────────────────────────────────────────────┘
-```
-
----
-
-## 2. Method-by-Method Verification
-
-### 2.1 Core Engine Methods
-
-| Android JNI Method | KMP WASM Method | Status |
-|-------------------|-----------------|--------|
-| `InitNativeEngineInterface()` | `CSProEngine()` constructor | ✅ |
-| `InitApplication(pffFilename)` | `initApplication(pffPath)` | ✅ |
-| `Start()` | `start()` | ✅ |
-| `Stop()` | `onStop()` | ✅ |
-| `StopCode()` | `getStopCode()` | ✅ |
-| `EndApplication()` | `endApplication()` | ✅ |
-| `GetCurrentPage(processPossibleRequests)` | `getCurrentPage()` | ✅ |
-| `NextField()` | `nextField()` | ✅ |
-| `PrevField()` | `previousField()` | ✅ |
-| `GoToField(fieldSymbol, i1, i2, i3)` | `goToField(fieldSymbol, i1, i2, i3)` | ✅ |
-| `InsertOcc()` | `insertOcc()` | ✅ |
-| `InsertOccAfter()` | `insertOccAfter()` | ✅ |
-| `DeleteOcc()` | `deleteOcc()` | ✅ |
-| `EndGroup()` | `endGroup()` | ✅ |
-| `EndLevel()` | `endLevel()` | ✅ |
-| `EndLevelOcc()` | `endLevelOcc()` | ✅ |
-| `AdvanceToEnd()` | `advanceToEnd()` | ✅ |
-| `ModifyCase(casePosition)` | `modifyCase(casePosition)` | ✅ |
-| `DeleteCase(casePosition)` | `deleteCase()` | ✅ |
-| `GetSequentialCaseIds(caseSummaries)` | `getSequentialCaseIds()` | ✅ |
-| `GetCaseTree()` | `getCaseTree()` | ✅ |
-| `GetSystemControlled()` | `isSystemControlled()` | ✅ |
-| `GetApplicationDescription()` | `getApplicationDescription()` | ✅ |
-| `HasPersistentFields()` | `hasPersistentFields()` | ✅ |
-| `PreviousPersistentField()` | `previousPersistentField()` | ✅ |
-| `SetAndroidEnvironmentVariables()` | `SetEnvironmentVariables()` | ✅ |
-
-### 2.2 ActionInvoker Methods
-
-| Android JNI Method | KMP WASM Method | Status |
-|-------------------|-----------------|--------|
-| `ActionInvokerCreateWebController(accessToken)` | `actionInvokerCreateWebController(accessToken)` | ✅ |
-| `ActionInvokerCancelAndWaitOnActionsInProgress(key)` | `actionInvokerCancelAndWaitOnActionsInProgress(key)` | ✅ |
-| `ActionInvokerProcessMessage(key, listener, msg, async, old)` | `actionInvokerProcessMessage(key, listener, msg, async, old)` | ✅ |
-| `RunActionInvoker(pkg, action, token, refresh, abort)` | `runActionInvoker(pkg, action, token, refresh, abort)` | ✅ |
-| N/A | `processAction(actionName, argsJson)` | ✅ **NEW** |
-
-### 2.3 PFF Settings Methods
-
-| Android JNI Method | KMP WASM Method | Status |
-|-------------------|-----------------|--------|
-| `GetAskOpIDFlag()` | `getAskOpIDFlag()` | ✅ |
-| `GetOpIDFromPff()` | `getOpIDFromPff()` | ✅ |
-| `SetOperatorId(operatorID)` | `setOperatorId(operatorID)` | ✅ |
-| `GetAddLockFlag()` | `getAddLockFlag()` | ✅ |
-| `GetModifyLockFlag()` | `getModifyLockFlag()` | ✅ |
-| `GetDeleteLockFlag()` | `getDeleteLockFlag()` | ✅ |
-| `GetViewLockFlag()` | `getViewLockFlag()` | ✅ |
-| `GetCaseListingLockFlag()` | `getCaseListingLockFlag()` | ✅ |
-| `QueryPffStartMode()` | `queryPffStartMode()` | ✅ |
-| `GetStartKeyString()` | `getStartKeyString()` | ✅ |
-| `GetStartPffKey()` | `getStartPffKey()` | ✅ |
-
-### 2.4 Dialog/UI Methods
-
-| Android JNI Method | KMP WASM Method | Status |
-|-------------------|-----------------|--------|
-| `UseHtmlDialogs()` | `useHtmlDialogs()` | ✅ |
-| `ParseDimensionText()` | `parseDimensionText()` | ✅ |
-| `GetVirtualFile(path)` | `getVirtualFile(path)` | ✅ |
-| `OnProgressDialogCancel()` | `onProgressDialogCancel()` | ✅ |
-
----
-
-## 3. ActionInvoker Deep Dive
-
-### 3.1 Android Implementation
-
-**File: `ActionInvoker.kt` (93 lines)**
-```kotlin
-open class ActionInvoker(
-    private val webView: WebView,
-    private val actionInvokerAccessTokenOverride: String?,
-    protected val listener: ActionInvokerListener
-) {
-    @JavascriptInterface
-    fun run(message: String): String { ... }
-    
-    @JavascriptInterface
-    fun runAsync(message: String) { ... }
-}
-```
-
-**File: `ActionInvoker.cpp` (436 lines)**
-- `AndroidActionInvokerListener` - JNI callbacks to Java
-- `ActionInvokerData` - Runtime + WebController + Listener
-- `ActionInvoker::WebListener::OnPostWebMessage` - Posts to WebView
-- `ActionInvokerActivityCaller` - External caller with refresh tokens
-
-### 3.2 KMP Implementation
-
-**File: `ActionInvoker.kt` (223 lines)**
-```kotlin
-open class ActionInvoker(
-    private val accessTokenOverride: String? = null,
-    protected val listener: ActionInvokerListener = ActionInvokerListener()
-) {
-    suspend fun run(message: String): String { ... }
-    
-    fun runAsync(message: String, callback: ((String) -> Unit)? = null) { ... }
-}
-```
-
-**File: `WASMBindings.cpp` - `processAction()` method (100+ lines)**
-- Maps action names to `ActionInvoker::Action` enum
-- Uses `ActionInvoker::Runtime::ProcessAction()`
-- Returns JSON result string
-
-### 3.3 ActionInvoker Communication Flow
-
-**Android:**
-```
-WebView JavaScript
-    ↓ @JavascriptInterface
-ActionInvoker.run(message)
-    ↓ JNI
-ActionInvokerProcessMessage()
-    ↓ C++
-ActionInvoker::Runtime::ProcessAction()
-    ↓ JNI callback
-AndroidActionInvokerListener
-    ↓
-WebView.evaluateJavascript(response)
-```
-
-**KMP:**
-```
-HTML Dialog (iframe)
-    ↓ postMessage: cspro-action-request
-CSProDialogManager.messageHandler
-    ↓ Kotlin coroutine
-WasmEngineInterface.processAction()
-    ↓ Embind Promise
-CSProEngine.processAction()
-    ↓ C++
-ActionInvoker::Runtime::ProcessAction()
-    ↓ JSON result
-    ↓ postMessage: cspro-action-response
-HTML Dialog receives result
-```
-
----
-
-## 4. Application Interface Comparison
-
-### 4.1 Android ApplicationInterface.kt Functions
-
-| Function | Purpose | KMP Equivalent |
-|----------|---------|----------------|
-| `refreshNotes()` | Refresh field notes UI | `WasmEventBridge.refreshPage()` |
-| `displayCSHtmlDlg()` | Show CSPro HTML dialog | `CSProDialogManager.showHtmlDialog()` |
-| `displayHtmlDialogFunctionDlg()` | Show htmlDialog() dialog | `HtmlDialogFunction.run()` |
-| `showModalDialog()` | Show modal alert | `CSProDialogManager.showErrmsg()` |
-| `choiceDialog()` | Show choice list | `CSProDialogManager.showChoice()` |
-| `exerrmsg()` | Show error message | `CSProDialogManager.showErrmsg()` |
-| `exeditnote()` | Edit field note | `CSProDialogManager.showNoteEdit()` |
-| `gpsRead()` | Read GPS location | `GPSFunction.run()` |
-| `exuserbar()` | Show/hide userbar | `UserbarHandler` |
-| `exshow()` | Show data list | `CSProDialogManager.showShow()` |
-| `exselcase()` | Select case dialog | `CSProDialogManager.showSelcase()` |
-
-### 4.2 AndroidApplicationInterface.cpp Key Methods
-
-| C++ Method | Purpose | WASM Equivalent |
-|------------|---------|-----------------|
-| `RefreshPage()` | Refresh UI | `jspi_refreshPage()` |
-| `DisplayErrorMessage()` | Show error | `jspi_showDialog()` |
-| `DisplayCSHtmlDlg()` | HTML dialog | `jspi_showHtmlDialog()` |
-| `DisplayHtmlDialogFunctionDlg()` | HTML dialog func | `jspi_showHtmlDialog()` |
-| `ShowModalDialog()` | Modal alert | `jspi_showModalDialog()` |
-| `ShowMessage()` | Message with buttons | `jspi_showMessage()` |
-| `ShowChoiceDialog()` | Choice selection | `jspi_showChoiceDialog()` |
-| `ShowShowDialog()` | Show data list | `jspi_showShowDialog()` |
-| `ShowSelcaseDialog()` | Case selection | `jspi_showSelcaseDialog()` |
-| `ShowProgressDialog()` | Progress indicator | `jspi_showProgress()` |
-| `HideProgressDialog()` | Hide progress | `jspi_hideProgress()` |
-| `UpdateProgressDialog()` | Update progress | `jspi_updateProgress()` |
-| `EditNote()` | Edit field note | `jspi_editNote()` |
-
----
-
-## 5. Bridge Components Verification
-
-### 5.1 Dialog Bridge
-
-**File: `WasmDialogBridge.kt`**
-
-| Android Dialog | KMP Handler | Status |
-|---------------|-------------|--------|
-| `DisplayCSHtmlDlg` | `handleShowHtmlDialog()` | ✅ |
-| `ShowModalDialog` | `handleShowModalDialog()` | ✅ |
-| `ShowMessage` | `handleShowDialog(type='errmsg')` | ✅ |
-| `ChoiceDialog` | `handleShowDialog(type='choice')` | ✅ |
-| `ShowShowDialog` | `handleShowDialog(type='show')` | ✅ |
-| `ShowSelcaseDialog` | `handleShowDialog(type='selcase')` | ✅ |
-| `EditNote` | `handleShowDialog(type='note')` | ✅ |
-| Text Input | `handleShowDialog(type='text')` | ✅ |
-
-### 5.2 Event Bridge
-
-**File: `WasmEventBridge.kt`**
-
-| Android Event | KMP Handler | Status |
-|--------------|-------------|--------|
-| `RefreshPage` | `refreshPage()` | ✅ |
-| `ShowProgressDialog` | `showProgress()` | ✅ |
-| `HideProgressDialog` | `hideProgress()` | ✅ |
-| `UpdateProgressDialog` | `updateProgress()` | ✅ |
-
-### 5.3 JavaScript Interop Registration
-
-**Main.kt:**
-```kotlin
-// Register dialog bridge - connects WASM dialogs to Kotlin UI
-WasmDialogBridge.register()
-
-// Register event bridge - connects WASM events to Kotlin UI
-WasmEventBridge.register()
-```
-
-**JavaScript Globals:**
-- `window.CSProDialogHandler` - Dialog callbacks from C++
-- `window.CSProEventHandler` - Event callbacks from C++
-
----
-
-## 6. Engine Functions Comparison
-
-### 6.1 Android Engine Functions (gov.census.cspro.engine.functions/)
-
-| Function Class | Purpose | KMP Equivalent |
-|---------------|---------|----------------|
-| `ModalDialogFunction` | Modal dialog | `CSProDialogManager.showErrmsg()` |
-| `ChoiceDialog` | Choice selection | `CSProDialogManager.showChoice()` |
-| `ErrmsgFunction` | Error message | `CSProDialogManager.showErrmsg()` |
-| `EditNoteFunction` | Note editing | `EditNoteFunction.kt` |
-| `GPSFunction` | GPS operations | `GPSFunction.kt` |
-| `ShowListFunction` | Show/selcase | `CSProDialogManager.showShow/Selcase()` |
-| `DisplayCSHtmlDlgFunction` | HTML dialog | `HtmlDialogFunction.kt` |
-
-### 6.2 KMP Engine Functions (gov.census.cspro.engine.functions/)
-
-| File | Purpose | Status |
-|------|---------|--------|
-| `DialogFunctions.kt` | Dialog utilities | ✅ |
-| `HtmlDialogFunction.kt` | HTML dialogs | ✅ |
-| `FileDialogFunctions.kt` | File selection | ✅ |
-| `GPSFunction.kt` | GPS operations | ✅ |
-| `ProgressDialogFunction.kt` | Progress UI | ✅ |
-| `PropertyFunction.kt` | Property access | ✅ |
-| `BarcodeReadFunction.kt` | Barcode scanning | ✅ |
-| `BluetoothFunctions.kt` | Bluetooth ops | ✅ |
-| `MapFunctions.kt` | Map operations | ✅ |
-| `LoginDialogFunction.kt` | Login UI | ✅ |
-
----
-
-## 7. Async/Await Pattern Comparison
-
-### 7.1 Android Threading
-
-```java
-// JNI runs on calling thread
-// Long operations use Thread + Messenger
-Thread {
-    val result = EngineInterface.getInstance().actionInvokerProcessMessage(...)
-    webView.post { webView.evaluateJavascript(result, null) }
-}.start()
-```
-
-### 7.2 KMP Coroutines + JSPI
+`public/wasm/csentryKMP-loader.js` loads the engine and sets `window.CSEntry = { Module, engine, host, storage }`
+and the Promise `window.CSEntryReady`. `CSEntryRuntime` has two ways to call:
 
 ```kotlin
-// Kotlin coroutines with JSPI Asyncify
-scope.launch {
-    val result = engine.processAction(actionName, argsJson)  // Returns Promise
-    // Promise automatically awaited via Asyncify
-}
+// a function that may wait for the user, a position or a server ("exclusive"): a suspend function
+suspend fun call(target: EngineTarget, method: String, vararg arguments: Any?): JsonElement
+
+// a function that answers at once ("immediate")
+fun callNow(target: EngineTarget, method: String, vararg arguments: Any?): JsonElement
 ```
 
-**WASM Embind:**
-```cpp
-.function("processAction", &CSProEngine::processAction, async())
-```
+`EngineTarget` names the object: `Engine` (the `CSProEngine` object), `Module`, `Storage`, `Dialogs`, `Host`
+and `Credentials`.
 
----
+- **Arguments and results are JSON text.** The arguments are encoded in Kotlin and parsed in JavaScript; the
+  result comes back the other way and is read with `kotlinx.serialization`. Unknown keys are ignored, so
+  an engine that adds a field does not break the application.
+- **An error comes back as a value, not as a JavaScript exception.** The JavaScript wrapper catches what the
+  function throws or rejects with and returns `{ ok: false, name, message, unsupported }`. Kotlin throws an
+  `EngineException` from it. An error of the engine has the name `CSProEngineError`.
+- **A Promise is awaited with coroutines.** `call` uses `Promise.await()` of `kotlinx-coroutines`, so a
+  screen calls the engine in a coroutine and its code reads from top to bottom.
 
-## 8. Type Conversion Comparison
+A function of the engine that is declared `suspend` in `CSProEngineService` may show a dialog of the engine
+while it runs. The dialogs are the host's (`public/wasm/csentry-host.js`); the Kotlin application does not
+draw them and does not take part.
 
-### 8.1 Android JNI
+## What the application uses
 
-```cpp
-// JNI Type Conversions (JNIHelpers.cpp)
-jstring WideToJava(JNIEnv* pEnv, const std::wstring& str);
-std::wstring JavaToWSZ(JNIEnv* pEnv, jstring jstr);
-CString JavaToWSZ(JNIEnv* pEnv, jstring jstr);
-```
+`CSProEngineService` has a function for 72 of the 83 functions of `CSProEngine`. It does not use:
 
-### 8.2 KMP WASM
+| Function of the engine | Why not |
+|---|---|
+| `setFieldValue`, `setFieldNumericValue`, `setFieldAlphaValue` | The application sets a value by the field's name with `setFieldValueByName`, `setFieldSelectedIndex`, `setFieldCheckedIndices` and `setFieldBlank`. |
+| `setFieldNote` | Notes are edited with the engine's own dialog (`editFieldNote`, `editCaseNote`). |
+| `getQuestionText` | The page that the engine gives has the URL of the question text, which is shown in a frame. |
+| `getFormData`, `getCapiDebugInfo` | Not needed by a screen. |
+| `getMappingOptions`, `getBaseMapSelection`, `formatCoordinates` | The case list has no map. Maps of logic are the engine's own pages. |
+| `getParadataCachedEvents` | The engine records paradata itself. |
 
-```cpp
-// Embind Type Conversions (WASMBindings.cpp)
-std::string CStringToStdString(const CString& cstr);  // UTF-8
-CString StdStringToCString(const std::string& str);   // UTF-8 → Wide
-```
+Of the 26 functions of the module, the application calls 7: `getPffInfo`, `runNonEntryApplication`,
+`useHtmlDialogs`, `getInformationForAbout`, `getRuntimeString`, `getSystemSettingString` and
+`getSystemSettingBoolean`. Of the other 19:
 
-**Kotlin Side:**
-```kotlin
-// Automatic JavaScript string interop
-external interface CSProWasmModule {
-    fun ProcessAction(actionName: String, argsJson: String): Promise<JsAny?>
-}
-```
+- The host calls 9: the four `actionInvoker` functions for pages, `getVirtualFile`, `mapNotifyClosed`,
+  `mapNotifyWebMessage`, `cancelProgressDialog` and `oldCSProJavaScriptInterfaceGetAccessToken`.
+- The loader calls `setEnvironment`, and the engine's own JavaScript calls `geolocationWatchReading`.
+- Nothing in the page calls the other 8: `createPffFromDeepLink`, `createPffWithProperties`, `runActions`,
+  `getTpkMetadataAsJson`, `getVirtualFileContent`, `parseDimensionText`,
+  `createRegularExpressionFromFileSpec` and `getEngineFeatures`. The engine tests call them.
 
----
+The application does not use `DeploymentPackageDownloader`: it has no screen that installs applications from
+a server.
 
-## 9. Verification Checklist
+Eight functions of `CSProEngineService` are not called by a screen: `evalLogic`, `invokeLogicFunction`,
+`processAction`, `getAllNotes`, `deleteNote`, `goToNoteField`, `endLevelOcc` and `setFieldValueAndAdvance`.
+They are there for a screen that needs them, as they are in the Android class.
 
-### 9.1 Core Engine ✅
+## Entering a case
 
-- [x] Engine initialization and destruction
-- [x] Application open/close lifecycle
-- [x] Field navigation (next, previous, goTo)
-- [x] Case operations (insert, modify, delete)
-- [x] Level/group operations
-- [x] Case tree management
-- [x] System settings access
-- [x] PFF parameter access
+The application follows the same order as CSEntry for Android:
 
-### 9.2 ActionInvoker ✅
+1. `openApplication(pffPath)` opens the application of a PFF. `queryPffStartMode()` says whether the PFF asks
+   to add a case or to modify one, and at which level.
+2. `start()`, `modifyCase(position)` or `insertCase(position)` begins a case. `getCurrentPage()` gives the
+   page: the fields that are shown together, with their values, value sets, notes and the URLs of the
+   question text.
+3. The user fills the fields. When the user moves on, the screen gives the engine the value of every field
+   that can be edited (`setFieldValueByName` and the others), and then calls `nextField()` once. The engine
+   runs the logic of the fields and answers with the page that it is on.
+4. A movement that answers no page means that the case has ended. The screen calls `stopCase()` and goes
+   back to the case list.
 
-- [x] Web controller creation
-- [x] Message processing (sync and async)
-- [x] Listener callbacks
-- [x] Access token management
-- [x] Direct action processing (`processAction`)
+`EntryActivity.perform` is the one place that does steps 3 and 4. Every request of the user goes through it:
+next and previous field, a field of the case tree, end group, end level, advance to end, occurrences, notes,
+partial save, a button of the userbar, and stop. While the engine works on one request, the screen takes no
+other.
 
-### 9.3 Dialog System ✅
+## What the engine tells the application
 
-- [x] Modal dialogs (errmsg, choice)
-- [x] HTML dialogs (CSPro HTML templates)
-- [x] Note editing dialogs
-- [x] Progress dialogs
-- [x] File selection dialogs
-- [x] Show/selcase dialogs
-- [x] Input data injection via postMessage
-- [x] Result collection via postMessage
+The host raises events, and `CSProEngineService` passes them to the screen that listens
+(`EngineEventListener`):
 
-### 9.4 Event System ✅
+| From the host | In Kotlin | When |
+|---|---|---|
+| event `refresh` | `onRefreshPage(processRequests)` | Logic that a page of the form ran (a button in the question text) changed what the form shows. With `processRequests`, logic asked for a movement, and the screen has the engine carry it out with `processPossibleRequests()`. |
+| event `userbar` | `onUserbarChanged()` | Logic changed the buttons of the userbar. |
+| hook `beforePageMessage` | `beforePageMessage` | A page of the form is about to call the engine. The screen first gives the engine what is typed in the fields, so that logic reads the current values. |
+| hook `onExecPff` | `takePendingPff()` | Logic called `execpff`. The application runs that PFF when the one that is running has ended. |
 
-- [x] Page refresh events
-- [x] Progress update events
-- [x] No browser fallbacks (alert/confirm removed)
+## Files and the browser's storage
 
-### 9.5 Platform Integration ✅
+The engine works on a file system in memory. Its folder `/csentry` is copied from the browser's storage for
+the site when the page loads and copied back when the application asks (`EngineFiles.save()`).
+`CSProEngineService` saves after each piece of work that writes: `stopCase`, `partialSave`, `deleteCase`,
+`syncApp`, `endApplication` and `runNonEntryApplication`. The loader also saves when the page is hidden.
 
-- [x] Environment variables set
-- [x] File system (OPFS)
-- [x] JavaScript callbacks registered
-- [x] Asyncify for sync C++ ↔ async JS
+`CSEntryRuntime.storageState` says whether the browser keeps the files and whether this tab is the one that
+writes them. The application shows a notice when it is not, because the data then lasts only until the page
+is closed.
 
----
+## The PFF
 
-## 10. Summary
+`bridge/CNPifFile.kt` (common code, with `expect`) and `bridge/CNPifFileWasm.kt` (`actual`) describe a PFF as
+the Android class `CNPifFile` does. The web version asks the engine: `Module.getPffInfo(path)` reads the file
+with CSPro's own code and gives the description, the application type, whether it is shown in the list of
+applications, and whether this engine can run it.
 
-The CSPro WASM engine interfacing with Kotlin Multiplatform is **FULLY VERIFIED** as complete and functionally equivalent to the Android JNI implementation.
+## How this is checked
 
-### Key Differences (Expected)
-
-| Aspect | Android | KMP/WASM |
-|--------|---------|----------|
-| Native Bridge | JNI | Embind |
-| Threading | Java threads | Asyncify/JSPI |
-| UI Communication | JavascriptInterface | postMessage |
-| File System | Android FS | OPFS |
-| String Encoding | Java UTF-16 | UTF-8 |
-
-### Files Verified
-
-**Android Reference (CSEntryDroid):**
-- `EngineInterface.java` (851 lines)
-- `gov_census_cspro_engine_EngineInterface_jni.cpp` (1015 lines)
-- `ActionInvoker.cpp` (436 lines)
-- `AndroidApplicationInterface.cpp` (1197 lines)
-- `ActionInvoker.kt` (93 lines)
-- `ApplicationInterface.kt` (548 lines)
-
-**KMP Implementation (CSEntryWeb_KMP):**
-- `WasmEngineInterface.kt` (1111 lines)
-- `WASMBindings.cpp` (1656 lines)
-- `WasmApplicationInterface.cpp` (800+ lines)
-- `ActionInvoker.kt` (223 lines)
-- `CSProDialogManager.kt` (730 lines)
-- `WasmDialogBridge.kt` (~200 lines)
-- `WasmEventBridge.kt` (~100 lines)
-
----
-
-**Verification Status: ✅ COMPLETE**
-
-*All Android JNI engine interface methods have been successfully ported to KMP WASM with equivalent functionality.*
+- The Kotlin unit tests (`./gradlew wasmJsBrowserTest`, 94 tests in 17 classes) cover the code that needs no
+  engine: PFF properties, date formats, numbers of fields, the data models, the case tree with its options,
+  and how an error of JavaScript reaches Kotlin.
+- The application tests (`npm run test:app`, 10 tests) run the site in Chrome with the real engine. They add
+  an application from files, enter, insert, modify, view and delete cases, set every kind of field, and use
+  the case tree and its options, notes, occurrences, partial save, the browser's Back button, the settings,
+  and a tool that is not data entry. Every call in these tests goes through the three files above.
+- `npm run check:engine` keeps the names of the engine's functions in the record
+  `wasm-engine/api/engine-calls.json`. The Kotlin code calls functions by name, so a name that the engine no
+  longer has would fail at run time: the application tests are what would show it.

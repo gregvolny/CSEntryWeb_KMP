@@ -1,0 +1,17 @@
+diff --git a/cspro/zSql/Encryption.h b/cspro/zSql/Encryption.h
+index 7a1f131..c326ab0 100644
+--- a/cspro/zSql/Encryption.h
++++ b/cspro/zSql/Encryption.h
+@@ -29,7 +29,11 @@ namespace SqliteEncryption
+ #ifdef SQLITE_HAS_CODEC
+         return ::sqlite3_key(db, pKey, nKey);
+ #else
+-        db;pKey;nKey;
++        // a database without a key opens as it is, which needs no encryption
++        if( pKey == nullptr || nKey == 0 )
++            return SQLITE_OK;
++
++        db;
+         throw CSProException(NoSeeExceptionMessage);
+ #endif
+     }

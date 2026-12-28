@@ -1,0 +1,10 @@
+[Run Information]
+Version=CSPro 8.1
+AppType=Entry
+
+[DataEntryInit]
+StartMode=Add
+
+[Files]
+Application=.\WebChecksNative.pen
+InputData=.\WebChecks.csdb

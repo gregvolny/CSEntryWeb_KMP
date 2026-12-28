@@ -3,3 +3,18 @@
 *.a filter=lfs diff=lfs merge=lfs -text
 *.wasm filter=lfs diff=lfs merge=lfs -text
 *.data filter=lfs diff=lfs merge=lfs -text
+
+# Gradle's wrapper script has to keep its line endings to run on Linux and macOS.
+gradlew text eol=lf
+*.bat text eol=crlf
+
+# What goes into the engine and into its tests has to be the same in every clone, whatever the line
+# endings of the computer: the build and the tests read these files byte for byte.
+wasm-engine/port/** text eol=lf
+wasm-engine/patches/*.patch text eol=lf
+wasm-engine/assets/** -text
+wasm-engine/tests/fixtures/** -text
+*.pen binary
+
+# The script of the built engine is kept as the build wrote it, like the two files beside it.
+public/wasm/csentryKMP.js -text

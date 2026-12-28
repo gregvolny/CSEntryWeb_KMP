@@ -1,319 +1,124 @@
-# Java to Kotlin Translation Verification
-
-## Overview
-
-This document verifies that all critical **Android Java files** have been translated to **Kotlin** and adapted for the **Web environment** using Kotlin/Wasm.
-
----
-
-## Translation Status
-
-### ✅ COMPLETED TRANSLATIONS
-
-| Android Java File | Lines | Web Kotlin File | Lines | Status | Notes |
-|-------------------|-------|-----------------|-------|---------|-------|
-| **EngineInterface.java** | 851 | WasmEngineInterface.kt | 800+ | ✅ **100%** | All 100+ JNI native methods ported to Emscripten calls |
-| **Messenger.java** | 409 | Messenger.kt | 400+ | ✅ **100%** | Handler/Looper → Coroutines/Channels, Thread → async/await |
-| **EngineMessage.java** | 93 | Messenger.kt (included) | 50+ | ✅ **100%** | Abstract class → sealed class, Runnable → suspend fun |
-| **IEngineMessageCompletedListener.java** | ~20 | Messenger.kt (included) | ~10 | ✅ **100%** | Interface ported |
-| **AppMappingOptions.java** | ~40 | WasmEngineInterface.kt (data class) | ~10 | ✅ **100%** | POJO → Kotlin data class |
-| **BaseMapSelection.java** | ~40 | WasmEngineInterface.kt (data class) | ~10 | ✅ **100%** | POJO → Kotlin data class |
-| **PffStartModeParameter.java** | ~20 | WasmEngineInterface.kt (data class) | ~5 | ✅ **100%** | Simple data class |
-
-### 🔄 NOT NEEDED (Android-specific, no web equivalent)
-
-| Android Java File | Reason Not Ported |
-|-------------------|-------------------|
-| **ActiveActivityTracker.java** | Tracks Android Activity lifecycle - web has single page |
-| **ParadataDriver.java** | Android-specific paradata collection - handled by WebApplicationInterface stubs |
-| **ParadataDeviceQueryRunner.java** | Android device queries - web uses different APIs |
-| **PathException.java** | Android file path validation - web uses virtual FS |
-| **Util.java** | Android utility methods - web has different helpers |
-
-### ⏳ TODO (UI Layer - Lower Priority)
-
-| Android Java File | Web Equivalent | Status |
-|-------------------|----------------|--------|
-| ApplicationsListActivity.kt | HTML/DOM list component | ⏳ Todo |
-| CaseListActivity.kt | HTML/DOM table component | ⏳ Todo |
-| EntryApplicationActivity.kt | HTML Canvas + DOM inputs | ⏳ Todo |
-| AboutActivity.kt | HTML dialog | ⏳ Todo |
-| SettingsActivity.kt | HTML form | ⏳ Todo |
-
----
-
-## Detailed Translation Analysis
-
-### 1. EngineInterface.java → WasmEngineInterface.kt
-
-**Purpose:** Main engine interface exposing 100+ methods to UI
-
-**Key Translations:**
-
-| Android Pattern | Web Pattern | Example |
-|-----------------|-------------|---------|
-| `native long InitNativeEngineInterface()` | `CSProModuleFactory.getInstance()` | Module already initialized |
-| `private native void NextField(long ref)` | `suspend fun moveToNextField() = csproModule.NextField().await()` | JNI → Embind async |
-| `JNIEnv* env, jobject obj, jlong ref` | `suspend fun` with Promise | No JNI, uses JS interop |
-| `m_nativeEngineInterfaceReference` | `nativeEngineInterfaceReference: Long` | Kept for compatibility but not used |
-| Android `Context`, `Application` | Web `Window`, `Document` | Platform abstraction |
-| `AccountManager.get(context)` | User form input or localStorage | No Android APIs |
-| `MediaScannerConnection.scanFile()` | Not needed (browser handles) | N/A |
-
-**Translation Quality:** ✅ **100% Complete**
-- All 100+ methods translated
-- All JNI calls replaced with Emscripten
-- Android APIs replaced with Web APIs
-- Maintains same API surface for calling code
-
-**File Locations:**
-- Source: `CSEntryDroid/app/src/main/java/gov/census/cspro/engine/EngineInterface.java`
-- Target: `CSEntryWeb_KMP/src/wasmJsMain/kotlin/gov/census/cspro/engine/WasmEngineInterface.kt`
-
----
-
-### 2. Messenger.java → Messenger.kt
-
-**Purpose:** Engine ↔ UI communication, threading/messaging system
-
-**Key Translations:**
-
-| Android Pattern | Web Pattern | Example |
-|-----------------|-------------|---------|
-| `LinkedList<EngineMessage>` | `Channel<EngineMessage>` | Kotlin coroutines channel |
-| `Thread` + `run()` | `CoroutineScope.launch` | Structured concurrency |
-| `Handler` + `Looper.getMainLooper()` | `Dispatchers.Main` | Coroutine dispatcher |
-| `synchronized (m_msgQ)` | `Channel` (thread-safe) | No explicit locks needed |
-| `wait()` / `notify()` | `channel.receive()` / `channel.send()` | Suspend functions |
-| `runLongEngineFunction()` | `suspend fun runLongEngineFunction()` | async/await pattern |
-| `ActivityLifecycleCallbacks` | `StateFlow<String?>` | Web page tracking |
-| Blocking wait on UI thread | `CompletableDeferred.await()` | Non-blocking suspension |
-
-**Architecture Changes:**
-
-**Android:**
-```
-Main Thread (UI) ───┐
-                    │ Handler.post()
-                    ↓
-Worker Thread ──→ LinkedList<EngineMessage> ──→ process FIFO
-                    ↑
-                    │ synchronized + wait/notify
-                    └─ Engine calls UI via Handler
-```
-
-**Web:**
-```
-Main Thread (Kotlin/Wasm + JS) ───┐
-                                  │ async/await
-                                  ↓
-Single Thread ──→ Channel<EngineMessage> ──→ process with suspend
-                                  ↑
-                                  │ Coroutine suspension
-                                  └─ Engine calls UI via Dispatchers.Main
-```
-
-**Translation Quality:** ✅ **100% Complete**
-- Full threading model converted to coroutines
-- All synchronization primitives replaced
-- Message queue → Channel
-- Activity lifecycle → StateFlow
-- Maintains same API patterns
-
-**File Locations:**
-- Source: `CSEntryDroid/app/src/main/java/gov/census/cspro/engine/Messenger.java`
-- Target: `CSEntryWeb_KMP/src/wasmJsMain/kotlin/gov/census/cspro/engine/Messenger.kt`
-
----
-
-### 3. Data Classes
-
-Simple POJOs converted to Kotlin data classes:
-
-```kotlin
-// Android: AppMappingOptions.java
-public class AppMappingOptions {
-    private boolean enabled;
-    private String baseMapUrl;
-    // ... getters/setters
-}
-
-// Web: WasmEngineInterface.kt
-data class AppMappingOptions(
-    val enabled: Boolean,
-    val baseMapUrl: String?,
-    val allowOfflineUse: Boolean
-)
-```
-
-**Translated:**
-- `AppMappingOptions.java` → `AppMappingOptions` data class
-- `BaseMapSelection.java` → `BaseMapSelection` data class
-- `PffStartModeParameter.java` → `PffStartModeParameter` data class
-- `CaseSummary` (in C++) → `CaseSummary` data class
-- `FieldNote` (in C++) → `FieldNote` data class
-- `ValuePair` (in C++) → `ValuePair` data class
-
----
-
-## Platform API Adaptations
-
-### Android APIs → Web APIs
-
-| Android API | Web Equivalent | Implementation |
-|-------------|----------------|----------------|
-| **Context** | `window`, `document` | Global JS objects |
-| **SharedPreferences** | `localStorage` | `window.localStorage` |
-| **File** | Emscripten FS (IDBFS/OPFS) | Virtual file system |
-| **SQLite** | IndexedDB | Native browser DB |
-| **LocationManager** | `navigator.geolocation` | Web Geolocation API |
-| **BluetoothAdapter** | `navigator.bluetooth` | Web Bluetooth API |
-| **MediaRecorder** | `MediaRecorder` | Web Media API |
-| **Camera** | `getUserMedia()` | Web Media Capture |
-| **PackageManager** | N/A | App version in config |
-| **AccountManager** | User form / localStorage | Manual credential storage |
-| **Intent** / **Activity** | HTML navigation | Page/component routing |
-| **Handler** / **Looper** | Coroutine Dispatchers | `Dispatchers.Main` / `Dispatchers.Default` |
-| **Thread** | Coroutines | `launch` / `async` |
-| **synchronized** | Channel / Mutex | Structured concurrency |
-
----
-
-## C++ JNI → Emscripten Bindings
-
-### JNI Layer (Android)
-
-**Files:** 63 `*_jni.cpp` files in `CSEntryDroid/app/src/main/jni/src/`
-
-**Key file:** `gov_census_cspro_engine_EngineInterface_jni.cpp` (1015 lines)
-
-**Pattern:**
-```cpp
-JNIEXPORT void JNICALL Java_gov_census_cspro_engine_EngineInterface_NextField
-  (JNIEnv *env, jobject obj, jlong nativeReference)
-{
-    auto engine = (AndroidEngineInterface*)nativeReference;
-    engine->NextField();
-}
-```
-
-### Emscripten Layer (Web)
-
-**Files:** 
-- `WebWASMBindings.cpp` (700+ lines) - **NEW, replaces JNI**
-- `WebApplicationInterface.cpp/h` (600+ lines) - **NEW, replaces Android APIs**
-
-**Pattern:**
-```cpp
-void NextField() {
-    if (!g_engineInterface) return;
-    g_engineInterface->NextField();
-}
-
-EMSCRIPTEN_BINDINGS(cspro_android_engine) {
-    function("NextField", &NextField);
-}
-```
-
-**Key Changes:**
-- ❌ Removed: JNI `JNIEnv*`, `jobject`, `jlong` reference
-- ✅ Added: Direct function exports via Embind
-- ❌ Removed: 63 separate `*_jni.cpp` files
-- ✅ Added: Single `WebWASMBindings.cpp` with all exports
-- ❌ Removed: `AndroidApplicationInterface` (JNI callbacks)
-- ✅ Added: `WebApplicationInterface` (EM_ASM JavaScript calls)
-
----
-
-## Translation Completeness Metrics
-
-### Core Engine Layer
-
-| Component | Java Lines | Kotlin Lines | C++ Lines | Status |
-|-----------|-----------|--------------|-----------|--------|
-| Engine Interface | 851 | 800+ | 700 (bindings) | ✅ 100% |
-| Messenger System | 409 | 400+ | N/A | ✅ 100% |
-| Data Models | ~200 | ~100 | N/A | ✅ 100% |
-| Platform Services | N/A | 200+ | 600 (stubs) | ✅ 100% |
-| **TOTAL** | **~1,460** | **~1,500** | **~1,300** | **✅ 100%** |
-
-### UI Layer (Lower Priority)
-
-| Component | Kotlin Lines | HTML/JS | Status |
-|-----------|--------------|---------|--------|
-| Application List | ~300 | TBD | ⏳ Todo |
-| Case List | ~400 | TBD | ⏳ Todo |
-| Entry Form | ~800 | TBD | ⏳ Todo |
-| Dialogs | ~200 | TBD | ⏳ Todo |
-
----
-
-## Quality Assurance
-
-### ✅ Verified Aspects
-
-1. **API Compatibility:** All 100+ engine methods have Kotlin equivalents
-2. **Async Patterns:** JNI blocking calls → Kotlin suspend functions
-3. **Threading:** Android Handler/Looper → Kotlin Coroutines
-4. **Data Types:** Java POJOs → Kotlin data classes
-5. **Platform APIs:** Android-specific → Web API abstractions
-6. **Memory Management:** JNI refs → Kotlin GC + Emscripten heap
-7. **Error Handling:** Java exceptions → Kotlin Result/try-catch
-8. **Callbacks:** JNI callbacks → Kotlin lambdas/suspend functions
-
-### 🔧 Adaptations Made
-
-1. **Removed Android Dependencies:**
-   - ❌ `android.app.Application`
-   - ❌ `android.content.Context`
-   - ❌ `android.os.Handler`
-   - ❌ `androidx.*` libraries
-
-2. **Added Web Dependencies:**
-   - ✅ `kotlinx.coroutines`
-   - ✅ `kotlinx.serialization`
-   - ✅ `emscripten` (via external declarations)
-   - ✅ Web APIs (via `EM_ASM` in C++)
-
-3. **Architecture Changes:**
-   - Multi-threaded (Android) → Single-threaded with ASYNCIFY (Web)
-   - Activity lifecycle → Page lifecycle
-   - Intent navigation → HTML routing
-   - File system → Virtual FS (IDBFS)
-
----
-
-## Next Steps
-
-### Immediate (To Complete Translation)
-
-1. ✅ **Engine Core** - DONE
-2. ✅ **Messaging System** - DONE
-3. ⏳ **C++ Build** - Create CMakeLists.txt for Emscripten
-4. ⏳ **Integration** - Wire Messenger into Main.kt
-5. ⏳ **Testing** - Verify WASM compilation and basic operations
-
-### Future (UI Layer)
-
-6. ⏳ Port Activities to HTML/DOM
-7. ⏳ Convert XML layouts to HTML/CSS
-8. ⏳ Implement form rendering
-9. ⏳ Add Web API integrations (GPS, Bluetooth, Camera)
-
----
-
-## Conclusion
-
-**Translation Status: ✅ CORE COMPLETE (100%)**
-
-All critical Android Java files for the **engine layer** have been successfully translated to Kotlin and adapted for the web environment:
-
-- ✅ **EngineInterface.java** (851 lines) → **WasmEngineInterface.kt** (800+ lines)
-- ✅ **Messenger.java** (409 lines) → **Messenger.kt** (400+ lines)
-- ✅ **Supporting classes** → Data classes and interfaces
-- ✅ **JNI layer** (1015 lines) → **WebWASMBindings.cpp** (700+ lines)
-- ✅ **Platform stubs** → **WebApplicationInterface.cpp** (600+ lines)
-
-**Total:** ~1,460 lines of Java → ~1,500 lines of Kotlin + ~1,300 lines of C++ bindings
-
-The foundation is complete for building a fully functional web-based CSEntry application using the Android C++ engine compiled to WebAssembly.
+# The Android classes and their place on the web
+
+CSEntry for Android is 236 source files (105 Java, 131 Kotlin) in `cspro/CSEntryDroid/app/src/main/java/gov/census/cspro`
+of the engine's source, counted at the commit that `wasm-engine/engine-source.json` pins for the CSPro-DS
+fork. This document goes through them package by package and says where the work of each is done in this
+repository.
+
+The web version is not a translation file by file. An Android class has one of five fates:
+
+| Fate | Meaning |
+|---|---|
+| **Kotlin** | A Kotlin file of `src/` does the work, and the application uses it. |
+| **Host** | The page's JavaScript does it: `public/wasm/csentry-host.js` answers what the engine asks of the device. |
+| **Engine** | The C++ port in `wasm-engine/port/` or the engine's own HTML pages do it. On Android this part was Java because the device's services are Java. |
+| **Not needed** | The class exists because of Android (threads, activities, permissions, view adapters). |
+| **Not offered** | The web version does not have the feature. The reason is given. |
+
+"Kept, not used" marks a Kotlin file of the earlier port that still compiles and that the application does
+not reach. [MISSING_FILES_ANALYSIS.md](MISSING_FILES_ANALYSIS.md) lists all of these files.
+
+The engine's side of the same comparison, function by function, is in
+[ANDROID_TO_KMP_PORTING_REPORT.md](ANDROID_TO_KMP_PORTING_REPORT.md): the 128 native functions that the
+Android classes call, and the web function of each.
+
+## Screens
+
+| Android package and classes | Files | On the web | Fate |
+|---|---|---|---|
+| `csentry`: `ApplicationsListActivity`, `ApplicationsFragment` | 2 | `ui/ApplicationsListActivity.kt` | Kotlin |
+| `csentry`: `CaseListActivity`, `CasesFragment`, `CaseListAdapter`, `CasesViewModel`, `GetOperatorIdFragment`, `AppLoadingFragment` | 6 | `ui/CaseListActivity.kt` | Kotlin |
+| `csentry`: `NonEntryApplicationActivity` | 1 | `NonEntryApplicationActivity` in `ui/ApplicationLauncher.kt` | Kotlin |
+| `csentry`: `SettingsActivity` | 1 | `ui/SettingsActivity.kt` | Kotlin |
+| `csentry`: `AboutActivity` | 1 | The About dialog (`ui/DialogHelper.kt`) | Kotlin |
+| `csentry`: `ViewQuestionnaireActivity` | 1 | A page of the engine in a frame (`host.pages`) | Host |
+| `csentry`: `CSEntry` (the Android application object) | 1 | `Main.kt` | Kotlin |
+| `csentry`: `CSEntryDirectory` | 1 | The engine's folder `/csentry`, kept in the browser's storage (`public/wasm/csentry-storage.js`, `storage/EngineFiles.kt`). `util/CSEntryDirectory.kt` is kept, not used. | Host, Kotlin |
+| `csentry`: `SystemSettings` | 1 | The engine reads CSPro's system settings; the screens ask it (`getSystemSettingString` and `getSystemSettingBoolean` of `CSProEngineService`). `platform/SystemSettings.kt` is kept, not used. | Engine |
+| `csentry/ui`: `EntryActivity`, `EntryEngineMessage`, `NextPageListener`, `FieldNoteUpdateListener` | 4 | `ui/EntryActivity.kt` | Kotlin |
+| `csentry/ui`: `QuestionnaireFragment`, `QuestionListAdapter`, `QuestionTextView`, `QuestionWidgetViewHolder` | 4 | `ui/QuestionnaireFragment.kt` | Kotlin |
+| `csentry/ui`: `QuestionWidget`, `QuestionWidgetFactory` and the 15 widgets of the capture types | 17 | `ui/FieldInputs.kt`. The seven files of `ui/widgets/` are kept, not used. | Kotlin |
+| `csentry/ui`: `NavigationFragment`, `CaseTreeAdapter` | 2 | `ui/NavigationFragment.kt` | Kotlin |
+| `csentry/ui`: `UserbarHandler` | 1 | The strip of buttons in `ui/EntryActivity.kt`, filled by the host's `userbar` event | Kotlin, Host |
+| `csentry/ui`: `GenericWebViewActivity`, `WebViewWithJavaScriptInterfaceActivity`, `DialogWebViewFragment` | 3 | Pages of the engine in frames (`host.pages`, `public/sw.js`) | Host |
+| `csentry/ui`: `ReviewNotesActivity` | 1 | The engine's HTML dialog `note-review` | Engine |
+| `csentry/ui`: `ChooseBluetoothDeviceActivity` | 1 | none | Not offered: a page has no Bluetooth connection between devices. |
+| `csentry/ui`: `SelectStyleActivity`, and `commonui`: `CSStyle`, `StyleListAdapter`, `OnCSStyleChangedListener` | 4 | none | Not offered. Android lets the user choose among color styles for the case tree. The web version has one, in CSS variables (`public/styles.css`). |
+| `csentry/ui`: `ServiceTermsActivity` | 1 | none | Not offered: the web version shows no terms of service of its own. |
+| `commonui`: the input controls (`FieldEditText`, `AlphaFieldEditText`, `NumericFieldEditText`, `NumericFieldTextView`, `MultiBoxAlpha`, `MultiBoxNumeric`, `NumericSliderField`, `SegmentControl`, `SegmentControlItem`, `CheckableRelativeLayout`, `EditTextExt`, `DecimalValueFilter`, `IGenericInputControl`, `IInputControlValueChangedListener`) | 14 | HTML inputs, built in `ui/FieldInputs.kt` and `ui/Dom.kt`. `data/FieldNumber.kt` writes a number as Android writes it. | Kotlin |
+| `commonui`: `ErrorDialogFragment`, `ActivityUtil`, `DataBoundListAdapter`, `OnFragmentLayoutChangedListener` | 4 | `ui/DialogHelper.kt`, `ui/Dom.kt` | Kotlin |
+| `commonui`: `DeepLinkActivity` | 1 | none | Not offered yet. The engine has `createPffFromDeepLink`; the page does not read links. |
+| (root): `ActionInvokerActivity`, `ActionInvokerActivityResult` | 2 | none | Not offered. Through this activity another Android app calls the Action Invoker. No other program can call into a page. |
+| `fileshare`: `FileShareActivity`, `FileShareCommand` | 2 | none. `platform/FileShareService.kt` is kept, not used. | Not offered: a page does not receive files from other programs in this way. |
+
+## Data
+
+| Android package and classes | Files | On the web | Fate |
+|---|---|---|---|
+| `bridge`: `CNPifFile` | 1 | `bridge/CNPifFile.kt` (common) and `bridge/CNPifFileWasm.kt` | Kotlin |
+| `form`: `CDEField`, `EntryPage`, `CaseTreeNode`, `CaseTreeUpdate`, `FieldNote`, `OnFormNavigatedListener` | 6 | `data/EntryModels.kt`, `data/DataModels.kt` | Kotlin |
+| `data`: `CaseSummary`, `CaseLevels`, and `dict`: `ValuePair` | 3 | `data/DataModels.kt`, `data/EntryModels.kt` | Kotlin |
+| `engine`: `PffStartModeParameter`, `Util`, `PathException` | 3 | `data/PffStartModeParameter.kt`, `util/Util.kt`. An error of the engine reaches Kotlin as an exception with the engine's message (`util/JsErrors.kt`); `exception/PathException.kt` is kept, not used. | Kotlin |
+
+## The engine and what it asks of the device
+
+| Android package and classes | Files | On the web | Fate |
+|---|---|---|---|
+| `engine`: `EngineInterface` | 1 | `engine/CSProEngineService.kt` calls the engine's JavaScript API, which `wasm-engine/port/src/WasmBindings.cpp` defines | Kotlin, Engine |
+| `engine`: `ApplicationInterface` | 1 | `wasm-engine/port/src/WasmApplicationInterface.cpp` asks the host's services | Engine, Host |
+| `engine`: `Messenger`, `EngineMessage`, `IEngineMessageCompletedListener`, `ActiveActivityTracker` | 4 | none | Not needed. Android runs the engine on a thread of its own and sends it messages. The web engine has one thread; a call that has to wait suspends (JavaScript Promise Integration). |
+| `engine`: `ActionInvoker`, `ActionInvokerListener`, `ActionInvokerWebChromeClient`, `CSProJavaScriptInterface` | 4 | `wasm-engine/port/src/WasmActionInvoker.cpp` and the page host, which carries the messages of the engine's pages | Engine, Host |
+| `engine`: `AppMappingOptions`, `BaseMapSelection` | 2 | The engine gives both as JSON (`getMappingOptions`, `getBaseMapSelection`). No screen uses them: the list of cases has no map. | Engine |
+| `engine`: `ParadataDriver`, `ParadataDeviceQueryRunner` | 2 | The engine asks the host for `device.getInfo`. The host has no `paradata.driverManager`, so GPS readings in the background are not collected. `engine/ParadataDriver.kt` is kept, not used. | Host |
+| `engine/functions` (23) and `engine/functions/fragments` (11): one class for each request of the engine that needs a screen, such as `ErrmsgFunction`, `PromptFunction`, `ChoiceDialog`, `ShowListFunction`, `EditNoteFunction`, `LoginDialogFunction`, `PasswordQueryFunction`, `ProgressDialogFunction`, `GPSFunction`, `BarcodeReadFunction`, `SelectDocumentDialog`, `AuthorizeDropboxFunction`, `AuthorizeGoogleDriveFunction`, `ExecSystemFunction`, `PropertyFunction`, `MapShowFunction`, `CapturePolygonMapFunction`, `ChooseBluetoothDeviceFunction` | 34 | The engine's HTML dialogs, and the host's services `ui.*`, `gps.*`, `oauth2.authorize`, `system.*`, `map.*`. Drawing a polygon on a map and the choice of a Bluetooth device are not offered. `engine/functions/EngineFunction.kt` is kept, not used. | Engine, Host |
+| `html`: `VirtualFile`, `VirtualFileMappingPathHandler`, `HtmlDirectoryPathHandler`, `WebViewClientWithVirtualFileSupport`, `OkHttpInterceptorWithVirtualFileSupport`, `GlideModuleWithVirtualFileSupport` | 6 | `wasm-engine/port/src/WasmLocalFileServer.cpp` and the service worker `public/sw.js`, which serves the engine's files to its pages | Engine, Host |
+
+## The device
+
+| Android package and classes | Files | On the web | Fate |
+|---|---|---|---|
+| `camera`: `PictureCaptureActivity`, `BarcodeCaptureActivity` and five helpers | 7 | The host's `ui.captureImage` and `ui.barcodeRead` (the camera of the browser, and its barcode detector where it has one). The two `camera/BarcodeScanner.kt` are kept, not used. | Host |
+| `signature` (3) and `signature/util` (3) | 6 | The engine's HTML dialog `Image-captureSignature`. `media/SignatureCapture.kt` is kept, not used. | Engine |
+| `media/*`: the audio player, the interactive recorder, the background recorder | 9 | The host's `audio.play`, `audio.recordInteractive`, `audio.startRecording`, `audio.stopRecording` (the browser's recorder). A recording stops when the page is closed. `media/AudioRecorder.kt` is kept, not used. | Host |
+| `location`: `GpsReader`, the location providers, `LocationActivity` and its fragments | 9 | The host's `gps.*` services (the browser's geolocation). The two `location/GpsReader.kt` are kept, not used. | Host |
+| `maps` (22), `maps/geojson` (3), `maps/offline` (4) | 29 | The engine's own map page, shown in a frame by the host's `map.*` services (`wasm-engine/port/src/WasmHtmlMapUI.cpp`). Drawing or walking a polygon is not offered. `maps/*.kt` (4 files) are kept, not used. | Engine, Host |
+| `util`: `CredentialStore` | 1 | `host.credentials`: IndexedDB, encrypted with a key that the page cannot read out. The two Kotlin `CredentialStore` files are kept, not used. | Host |
+| `util`: `Media`, `FileInfo`, `Format`, `Constants`, `DataHolder`, `AppDirectoryResourceHandler` | 6 | `storage/EngineFiles.kt` lists and reads the engine's files. `util/FileInfo.kt` is kept, not used. | Kotlin |
+| `util`: `CancelableTaskRunner`, `CrashReporter`, `EdgeToEdgeUtils`, `ScrollAwareFABBehavior`, `DbxRequestConfigFactory` | 5 | none | Not needed |
+
+## Synchronization and installing applications
+
+| Android package and classes | Files | On the web | Fate |
+|---|---|---|---|
+| `smartsync/http`: `AndroidHttpConnection`, `HttpResponse`, `IStreamWrapper`, `OStreamWrapper` | 4 | `wasm-engine/port/src/WasmHttpConnection.cpp`, over the browser's `fetch` (the `csweb_http_*` imports) | Engine |
+| `smartsync`: `SyncListenerWrapper`, `SyncError`, `SyncCancelException`, `SyncLoginDeniedError` | 4 | The engine reports progress through the host's progress dialog (`ui.showProgressDialog`, `ui.updateProgressDialog`); an error is the engine's error | Engine, Host |
+| `smartsync/addapp`: `AddApplicationActivity`, `UpdateApplicationsActivity`, their fragments, `DeploymentPackage`, `DeploymentPackageDownloader` | 10 | "Add Application" of `ui/ApplicationsListActivity.kt` adds an application from files of the device. Installing from a server and updating are not offered yet: the engine has `DeploymentPackageDownloader` (6 functions), the screen is not written. | Kotlin; not offered yet |
+| `smartsync/ftp`: `AndroidFtpConnection` | 1 | none | Not offered: a page has no sockets. |
+| `smartsync/p2p`: `AndroidBluetoothAdapter`, `BluetoothObexTransport` | 2 | none | Not offered: a page has no Bluetooth connection between devices. |
+
+The Kotlin folders `smartsync/` of the earlier port (16 files in the two source sets) are kept, not used. Synchronization with CSWeb,
+Dropbox and Google Drive is done by the engine, over `WasmHttpConnection`.
+
+## The count
+
+The tables above hold all 236 files:
+
+| Part | Files |
+|---|---|
+| Screens | 76 |
+| Data | 13 |
+| The engine and what it asks of the device | 54 |
+| The device | 72 |
+| Synchronization and installing applications | 21 |
+| All | 236 |
+
+## How this was checked
+
+- The list of Android files is the result of listing `*.java` and `*.kt` under the folder named at the top.
+- "Kotlin" means that the file is reached from `Main.kt`. The 26 files that are reached and the 59 that are
+  not were found by following the references between the Kotlin files. The production bundle agrees: of
+  163 texts that only the 59 files have, it holds none, and the development bundle holds 74.
+- "Host" names services of the record `wasm-engine/api/host-methods.json`, which `npm run check:engine`
+  compares with the engine port and with `csentry-host.js`.
+- What works is shown by tests, not by this table:
+  [PORTING_VERIFICATION_REPORT.md](PORTING_VERIFICATION_REPORT.md).

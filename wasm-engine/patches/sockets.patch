@@ -1,0 +1,16 @@
+diff --git a/cspro/zNetwork/Socket.cpp b/cspro/zNetwork/Socket.cpp
+index f7de937..a02583d 100644
+--- a/cspro/zNetwork/Socket.cpp
++++ b/cspro/zNetwork/Socket.cpp
+@@ -472,6 +472,11 @@ bool Network::Socket::EnsureInitialized()
+         tls_last_error = "WSAStartup failed";
+ 
+     return initialized;
++#elif defined(WASM)
++    // A web page has no sockets. What Emscripten puts in their place carries TCP in WebSocket frames,
++    // cannot listen and has no UDP, so a socket is refused here and not left to fail later.
++    tls_last_error = "sockets are not available in a web browser";
++    return false;
+ #else
+     return true;
+ #endif

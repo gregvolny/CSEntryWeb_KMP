@@ -16,6 +16,14 @@
     --border-color: #dee2e6;
     --shadow: 0 2px 4px rgba(0,0,0,0.1);
     --shadow-lg: 0 4px 12px rgba(0,0,0,0.15);
+
+    /* the colors of the dialogs that the engine's host shows (wasm/csentry-host.js) */
+    --cs-accent: var(--primary-color);
+    --cs-accent-dark: var(--primary-dark);
+    --cs-accent-focus: var(--primary-dark);
+    --cs-accent-soft: rgba(72, 136, 64, 0.08);
+    --cs-accent-soft-border: rgba(72, 136, 64, 0.45);
+    --cs-accent-selected: rgba(72, 136, 64, 0.18);
 }
 
 * {
@@ -139,6 +147,7 @@ body {
 
 /* Android-style Applications Layout */
 .applications-container {
+    width: 100%;
     max-width: 600px;
     margin: 0 auto;
     padding: 10px 16px;
@@ -489,6 +498,7 @@ body {
 
 .navigation-sidebar.collapsed {
     width: 0;
+    border-right-width: 0;
 }
 
 .navigation-sidebar.open {
@@ -502,11 +512,12 @@ body {
 }
 
 .entry-footer {
-    padding: 12px 20px;
+    padding: 10px 20px;
     background-color: var(--surface-color);
     border-top: 1px solid var(--border-color);
     display: flex;
     justify-content: center;
+    gap: 12px;
 }
 
 .navigation-buttons {
@@ -515,12 +526,24 @@ body {
 }
 
 .btn-nav {
-    min-width: 120px;
+    min-width: 132px;
+    min-height: 40px;
+    justify-content: center;
+}
+
+.btn-nav:focus-visible {
+    outline: 2px solid var(--primary-dark);
+    outline-offset: 2px;
 }
 
 /* Navigation Fragment */
+/* The case tree fills the side panel: its header stays in place and the tree scrolls by itself.
+   Each box between the panel and the tree has to give up its minimum height for that, or the
+   tree would be as high as its rows and the panel would cut it off. */
+#navigation-fragment,
 .navigation-fragment {
-    height: 100%;
+    flex: 1;
+    min-height: 0;
     display: flex;
     flex-direction: column;
 }
@@ -545,6 +568,7 @@ body {
 
 .case-tree {
     flex: 1;
+    min-height: 0;
     overflow-y: auto;
     padding: 0;
 }
@@ -610,6 +634,17 @@ body {
     font-size: 14px;
     color: #625368;
     margin-left: 20px;
+}
+
+/* a long label or value ends with an ellipsis, as the rows have one line each */
+.tree-node.field-node .node-label,
+.tree-node.field-node .node-value {
+    flex: none;
+    align-self: stretch;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 /* Field color styles matching Android FRM_FIELDCOLOR constants */
@@ -2897,6 +2932,16 @@ body {
     color: var(--text-primary);
 }
 
+/* the options of the case tree, beside its close button */
+.nav-header-row .dropdown-menu-container {
+    margin-left: auto;
+}
+
+.nav-header-row .btn-close-nav {
+    display: flex;
+    align-items: center;
+}
+
 /* Questionnaire View Overlay */
 .questionnaire-overlay {
     position: fixed;
@@ -2985,4 +3030,812 @@ body {
     padding: 16px 20px;
     border-top: 1px solid var(--border-color);
     text-align: right;
+}
+
+/* =====================================================================
+   Screens built by the Kotlin UI (src/wasmJsMain/.../ui)
+   ===================================================================== */
+
+/* an element that the page hides stays hidden, whatever its class says about display */
+[hidden] {
+    display: none !important;
+}
+
+/* what cannot be used while the engine works */
+[inert] {
+    cursor: progress;
+}
+
+button:focus-visible,
+[role="button"]:focus-visible,
+[role="treeitem"]:focus-visible,
+select:focus-visible,
+.value-row:focus-visible {
+    outline: 2px solid var(--primary-dark);
+    outline-offset: 2px;
+}
+
+.toolbar button:focus-visible {
+    outline-color: #ffffff;
+}
+
+/* ----- toolbar ----- */
+
+.toolbar-action-btn {
+    width: 40px;
+    height: 40px;
+    border: none;
+    background: transparent;
+    color: white;
+    cursor: pointer;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.toolbar-action-btn:hover {
+    background-color: rgba(255, 255, 255, 0.1);
+}
+
+.toolbar-action-btn:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
+/* a field of the page has a note */
+.toolbar-action-btn.has-note {
+    color: #ffe082;
+}
+
+.toolbar-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.toolbar-back-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.dropdown-menu {
+    max-height: calc(100vh - 80px);
+    overflow-y: auto;
+}
+
+/* the buttons that an application adds with its userbar */
+.userbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 8px 16px;
+    background-color: var(--surface-color);
+    border-bottom: 1px solid var(--border-color);
+}
+
+.userbar-button {
+    padding: 6px 14px;
+}
+
+/* ----- states and notices ----- */
+
+.error-state h2 {
+    color: var(--text-primary);
+    font-weight: 500;
+    margin-bottom: 12px;
+}
+
+.error-message {
+    white-space: pre-wrap;
+}
+
+.storage-notice,
+.entry-notice {
+    padding: 12px 16px;
+    margin-bottom: 16px;
+    background-color: #fff8e1;
+    border-left: 4px solid #f9a825;
+    border-radius: 4px;
+    color: #5d4037;
+    font-size: 14px;
+    line-height: 1.5;
+}
+
+.no-apps-message p {
+    margin: 0;
+}
+
+.no-apps-message .btn {
+    margin-top: 16px;
+}
+
+.applications-list-view li.app-loading,
+.applications-list-view li.error-state {
+    list-style: none;
+}
+
+.option-icon {
+    color: var(--cspro-green);
+}
+
+.modal-close-btn svg {
+    display: block;
+}
+
+.non-entry-application-activity .app-loading {
+    padding-top: 80px;
+    font-size: 16px;
+}
+
+/* ----- the case list ----- */
+
+.case-card {
+    cursor: pointer;
+}
+
+.case-card:hover {
+    border-color: var(--primary-color);
+}
+
+.case-info .badge {
+    margin-right: 6px;
+    background-color: #e0e0e0;
+    color: var(--text-primary);
+}
+
+.case-info .badge.badge-partial {
+    background-color: #ffc107;
+    color: #000;
+}
+
+.case-note {
+    white-space: pre-wrap;
+}
+
+.btn-case-action {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-secondary);
+}
+
+.search-bar input {
+    width: 100%;
+}
+
+/* ----- the entry form ----- */
+
+.questionnaire-fragment.busy {
+    cursor: progress;
+}
+
+.response-filter {
+    display: block;
+    width: 100%;
+    max-width: 400px;
+    margin: 0 auto 16px;
+    padding: 10px 12px;
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+    font-size: 14px;
+    font-family: inherit;
+}
+
+/* the field that the engine is on */
+.field-container.current-field {
+    box-shadow: inset 4px 0 0 var(--primary-color);
+}
+
+.question-label-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+}
+
+.question-label-row .question-label {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.field-note-button,
+.field-help-button {
+    flex-shrink: 0;
+    width: 36px;
+    height: 36px;
+    margin-top: 12px;
+    border: none;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 18px;
+    line-height: 1;
+    cursor: pointer;
+    opacity: 0.6;
+}
+
+.field-note-button:hover,
+.field-help-button:hover {
+    background-color: rgba(0, 0, 0, 0.06);
+    opacity: 1;
+}
+
+.field-note-button.has-note {
+    opacity: 1;
+}
+
+.field-help-text {
+    padding: 12px 16px;
+    margin-bottom: 12px;
+    background-color: #fff8e1;
+    border-radius: 4px;
+}
+
+.field-hint {
+    margin: 8px 0 0;
+    font-size: 13px;
+    color: var(--text-secondary);
+    text-align: center;
+}
+
+.field-note {
+    white-space: pre-wrap;
+}
+
+.question-text-iframe {
+    min-height: 0;
+}
+
+/* text */
+
+.text-box-input {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+}
+
+.text-box-input .field-input-text.android-style {
+    margin: 8px 0 0;
+}
+
+.field-input-text.android-style.field-input-multiline {
+    height: auto;
+    min-height: 110px;
+    max-width: 600px;
+    padding: 12px 16px;
+    text-align: left;
+    resize: vertical;
+    font-family: inherit;
+    line-height: 1.4;
+}
+
+.field-input-text.android-style:disabled {
+    background-color: #F5F5F5;
+    color: #888888;
+}
+
+/* responses */
+
+.value-image {
+    max-width: 96px;
+    max-height: 96px;
+    object-fit: contain;
+    border-radius: 4px;
+}
+
+/* in the list of a combo box the picture of a response is half as large, as in CSEntry for Android */
+.value-image.value-image-small {
+    max-width: 48px;
+    max-height: 48px;
+    margin-right: 10px;
+    vertical-align: middle;
+}
+
+/* a date box of the browser shows its text in the font of the page */
+input[type="date"].field-input-text {
+    font-family: inherit;
+}
+
+.value-row.disabled {
+    opacity: 0.55;
+    cursor: default;
+}
+
+.value-row.disabled:hover {
+    background-color: var(--surface-color);
+    border-color: var(--border-color);
+}
+
+.select-table .tab-row.disabled {
+    opacity: 0.55;
+    cursor: default;
+}
+
+.field-select.field-drop-down {
+    display: block;
+    max-width: 400px;
+    height: 50px;
+    margin: 8px auto;
+    padding: 8px 16px;
+    background-color: #ffffff;
+    font-size: 16px;
+}
+
+/* toggle button */
+
+.toggle-input {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    padding: 8px 0;
+}
+
+.toggle-switch {
+    position: relative;
+    flex-shrink: 0;
+    width: 52px;
+    height: 30px;
+    border: none;
+    border-radius: 15px;
+    background-color: #bdbdbd;
+    cursor: pointer;
+    transition: background-color 0.15s;
+}
+
+.toggle-switch.on {
+    background-color: var(--primary-color);
+}
+
+.toggle-switch:disabled {
+    opacity: 0.55;
+    cursor: default;
+}
+
+.toggle-switch-thumb {
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background-color: #ffffff;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+    transition: transform 0.15s;
+}
+
+.toggle-switch.on .toggle-switch-thumb {
+    transform: translateX(22px);
+}
+
+/* date */
+
+.date-parts {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 12px;
+}
+
+.date-part-box {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+}
+
+.date-part-label {
+    font-size: 12px;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--text-secondary);
+}
+
+.field-input-text.android-style.date-part {
+    width: 96px;
+    margin: 0;
+}
+
+/* slider */
+
+.slider-container {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    max-width: 520px;
+    margin: 8px auto;
+}
+
+.field-input-slider {
+    flex: 1;
+    min-width: 0;
+    height: 32px;
+    accent-color: var(--primary-color);
+    border-radius: 4px;
+}
+
+.field-input-slider:focus-visible {
+    outline: 2px solid var(--primary-dark);
+    outline-offset: 2px;
+}
+
+.slider-limit {
+    font-size: 13px;
+    color: var(--text-secondary);
+}
+
+.slider-value {
+    min-width: 56px;
+    padding: 6px 10px;
+    border: 1px solid #cccccc;
+    border-radius: 4px;
+    background-color: #ffffff;
+    font-size: 16px;
+    font-weight: 500;
+    text-align: center;
+}
+
+@media (max-width: 768px) {
+    .field-container {
+        padding: 12px 16px;
+    }
+
+    .questionnaire-area {
+        padding: 12px;
+    }
+
+    .entry-content {
+        position: relative;
+    }
+}
+
+/* ----- the settings ----- */
+
+.settings-activity {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    background: #f5f5f5;
+}
+
+.settings-container {
+    padding: 16px;
+    max-width: 800px;
+    margin: 0 auto;
+    width: 100%;
+}
+
+.settings-section {
+    background: white;
+    border-radius: 8px;
+    margin-bottom: 16px;
+    overflow: hidden;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+}
+
+.section-title {
+    font-size: 14px;
+    font-weight: 500;
+    color: #488840;
+    padding: 16px 16px 8px;
+    margin: 0;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+}
+
+.settings-item {
+    display: flex;
+    align-items: center;
+    padding: 16px;
+    background: none;
+    border: none;
+    border-bottom: 1px solid #eee;
+    width: 100%;
+    text-align: left;
+    font-family: inherit;
+}
+
+.settings-item:last-child {
+    border-bottom: none;
+}
+
+.settings-item-clickable {
+    cursor: pointer;
+    transition: background 0.2s;
+}
+
+.settings-item-clickable:hover {
+    background: #f5f5f5;
+}
+
+.settings-item-content {
+    flex: 1;
+}
+
+.settings-item-title {
+    display: block;
+    font-size: 16px;
+    color: #333;
+    margin-bottom: 4px;
+}
+
+.settings-item-subtitle {
+    display: block;
+    font-size: 13px;
+    color: #666;
+}
+
+.settings-item-danger .settings-item-title {
+    color: #d32f2f;
+}
+
+/* Toggle Switch */
+.switch {
+    position: relative;
+    display: inline-block;
+    width: 48px;
+    height: 28px;
+}
+
+.switch input {
+    opacity: 0;
+    width: 0;
+    height: 0;
+}
+
+.switch-track {
+    position: absolute;
+    cursor: pointer;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background-color: #ccc;
+    transition: .3s;
+    border-radius: 28px;
+}
+
+.switch-track:before {
+    position: absolute;
+    content: "";
+    height: 20px;
+    width: 20px;
+    left: 4px;
+    bottom: 4px;
+    background-color: white;
+    transition: .3s;
+    border-radius: 50%;
+}
+
+input:checked + .switch-track {
+    background-color: #488840;
+}
+
+input:checked + .switch-track:before {
+    transform: translateX(20px);
+}
+
+/* OPFS Browser Modal */
+.opfs-browser-modal {
+    width: 90%;
+    max-width: 900px;
+    height: 80vh;
+    display: flex;
+    flex-direction: column;
+}
+
+.opfs-browser-modal .modal-body {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding: 0;
+}
+
+.opfs-breadcrumb {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 12px 16px;
+    background: #f5f5f5;
+    border-bottom: 1px solid #ddd;
+}
+
+.breadcrumb-item {
+    background: #e0e0e0;
+    border: none;
+    padding: 6px 12px;
+    border-radius: 16px;
+    cursor: pointer;
+    font-size: 13px;
+    transition: background 0.2s;
+}
+
+.breadcrumb-item:hover {
+    background: #488840;
+    color: white;
+}
+
+.breadcrumb-root {
+    background: #488840;
+    color: white;
+}
+
+.opfs-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 8px 16px;
+    background: white;
+    border-bottom: 1px solid #eee;
+}
+
+.opfs-tool-btn {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 8px 12px;
+    border: 1px solid #ddd;
+    border-radius: 4px;
+    background: white;
+    cursor: pointer;
+    font-size: 13px;
+    transition: all 0.2s;
+}
+
+.opfs-tool-btn:hover:not(:disabled) {
+    background: #f0f0f0;
+    border-color: #999;
+}
+
+.opfs-tool-btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.opfs-tool-btn-danger {
+    color: #d32f2f;
+    border-color: #d32f2f;
+}
+
+.opfs-tool-btn-danger:hover:not(:disabled) {
+    background: #ffebee;
+}
+
+.opfs-toolbar-spacer {
+    flex: 1;
+}
+
+.opfs-file-list {
+    flex: 1;
+    overflow-y: auto;
+    background: white;
+}
+
+.opfs-loading {
+    padding: 40px;
+    text-align: center;
+    color: #666;
+}
+
+.opfs-empty {
+    padding: 40px;
+    text-align: center;
+    color: #999;
+}
+
+.opfs-file-item {
+    display: flex;
+    align-items: center;
+    padding: 12px 16px;
+    border-bottom: 1px solid #f0f0f0;
+    cursor: pointer;
+    transition: background 0.15s;
+}
+
+.opfs-file-item:hover {
+    background: #f5f5f5;
+}
+
+.opfs-file-item.selected {
+    background: #e3f2fd;
+}
+
+.opfs-file-checkbox {
+    width: 20px;
+    height: 20px;
+    margin-right: 12px;
+    cursor: pointer;
+}
+
+.opfs-file-icon {
+    width: 24px;
+    height: 24px;
+    margin-right: 12px;
+}
+
+.opfs-file-icon.folder {
+    color: #ffc107;
+}
+
+.opfs-file-icon.file {
+    color: #607d8b;
+}
+
+.opfs-file-name {
+    flex: 1;
+    font-size: 14px;
+}
+
+.opfs-file-name.folder-name {
+    font-weight: 500;
+}
+
+.opfs-file-size {
+    font-size: 12px;
+    color: #999;
+    margin-left: 16px;
+}
+
+.opfs-status-bar {
+    padding: 8px 16px;
+    background: #f5f5f5;
+    border-top: 1px solid #ddd;
+    font-size: 12px;
+    color: #666;
+}
+
+label.settings-item {
+    cursor: pointer;
+}
+
+button.settings-item {
+    width: 100%;
+    border-left: none;
+    border-right: none;
+    border-top: none;
+    background: none;
+    font: inherit;
+    text-align: left;
+}
+
+.settings-item-content {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-width: 0;
+}
+
+.switch {
+    flex-shrink: 0;
+}
+
+.breadcrumb-separator {
+    color: var(--text-secondary);
+}
+
+button.opfs-file-name {
+    border: none;
+    background: none;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+button.opfs-file-name:hover {
+    text-decoration: underline;
+}
+
+.opfs-file-icon {
+    display: flex;
+    align-items: center;
+}
+
+.opfs-tool-btn span {
+    display: inline-flex;
+    align-items: center;
 }

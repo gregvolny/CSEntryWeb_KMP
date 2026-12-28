@@ -1,0 +1,454 @@
+{
+  "comment": [
+    "The functions that CSEntry for Android calls in the engine (its JNI functions), and where each is in the web engine.",
+    "A function that is not under 'counterparts' has a web function of the same name (api/engine-calls.json), whatever the case of its first letter.",
+    "A counterpart with an empty 'web' has none, for the reason in its note.",
+    "scripts/check-android-interface.mjs checks this record against the engine and, given the JNI folder of an engine source, against that source."
+  ],
+  "source": "cspro/CSEntryDroid/app/src/main/jni (CSPro-DS dev, 06d643aae17551bb22fc0c37e5eb40c3218413a8)",
+  "functions": {
+    "EngineInterface": [
+      "ActionInvokerCancelAndWaitOnActionsInProgress",
+      "ActionInvokerCreateWebController",
+      "ActionInvokerProcessMessage",
+      "AdvanceToEnd",
+      "AllowsPartialSave",
+      "ChangeLanguage",
+      "ContainsMultipleLanguages",
+      "CreateRegularExpressionFromFileSpec",
+      "DeleteCase",
+      "DeleteNote",
+      "DeleteOcc",
+      "DoNotShowCaseListing",
+      "EditCaseNote",
+      "EndApplication",
+      "EndGroup",
+      "EndLevel",
+      "EndLevelOcc",
+      "FormatCoordinates",
+      "GetAddLockFlag",
+      "GetAllNotes",
+      "GetApplicationDescription",
+      "GetAskOpIDFlag",
+      "GetAutoAdvanceOnSelectionFlag",
+      "GetBaseMapSelection",
+      "GetCaseListingLockFlag",
+      "GetCaseTree",
+      "GetCurrentPage",
+      "GetDeleteLockFlag",
+      "GetDisplayCodesAlongsideLabelsFlag",
+      "GetInformationForAbout",
+      "GetLevelLabel",
+      "GetMappingOptions",
+      "GetModifyLockFlag",
+      "GetOpIDFromPff",
+      "GetParadataCachedEvents",
+      "GetRuntimeString",
+      "GetSequentialCaseIds",
+      "GetShowCaseTreeFlag",
+      "GetStartableLevelIndexes",
+      "GetStartKeyString",
+      "GetStartPffKey",
+      "GetSystemControlled",
+      "GetSystemSettingBoolean",
+      "GetSystemSettingString",
+      "GetThreadWaitId",
+      "GetTpkMetadataAsJson",
+      "GetViewLockFlag",
+      "GetVirtualFile",
+      "GoToField",
+      "GoToNoteField",
+      "HasPersistentFields",
+      "HasSync",
+      "HtmlMapNotifyLifecycle",
+      "HtmlMapNotifyWebMessageReceived",
+      "InitApplication",
+      "InitNativeEngineInterface",
+      "InsertCase",
+      "InsertOcc",
+      "InsertOccAfter",
+      "ModifyCase",
+      "NextField",
+      "oldCSProJavaScriptInterfaceGetAccessToken",
+      "OnProgressDialogCancel",
+      "ParseDimensionText",
+      "PrevField",
+      "PreviousPersistentField",
+      "QueryPffStartMode",
+      "ReviewNotes",
+      "RunActionInvoker",
+      "RunNonEntryApplication",
+      "RunUserbarFunction",
+      "RunUserTriggedStop",
+      "SavePartial",
+      "SetAndroidEnvironmentVariables",
+      "SetOperatorId",
+      "SetThreadWaitComplete",
+      "ShowRefusals",
+      "ShowsRefusalsAutomatically",
+      "Start",
+      "Stop",
+      "StopCode",
+      "SyncApp",
+      "UpdateCaseTree",
+      "UseHtmlDialogs",
+      "ViewCase",
+      "ViewCurrentCase"
+    ],
+    "CNPifFile": [
+      "ClosePif",
+      "CreatePffFromDeepLinkUrl",
+      "CreatePffFromIntentExtras",
+      "GetAppFilename",
+      "GetDescription",
+      "GetExternalFilenames",
+      "GetInputFilename",
+      "GetOnExitFilename",
+      "GetShowInApplicationListing",
+      "GetUserFilenames",
+      "GetWriteFilename",
+      "IsAppTypeEntry",
+      "LoadPif"
+    ],
+    "CDEField": [
+      "setAlphaValue",
+      "setBlankValue",
+      "setCheckedIndices",
+      "setNote",
+      "setNumericValue",
+      "setSelectedIndex"
+    ],
+    "EntryPage": [
+      "GetBlockHelpTextUrl",
+      "GetBlockLabel",
+      "GetBlockName",
+      "GetBlockQuestionTextUrl",
+      "GetOccurrenceLabel",
+      "GetPageFields"
+    ],
+    "SyncListenerWrapper": [
+      "getTotal",
+      "isCanceled",
+      "onProgress",
+      "setTotal"
+    ],
+    "DeploymentPackageDownloader": [
+      "CleanupNativeInstance",
+      "ConnectToServer",
+      "CreateNativeInstance",
+      "InstallPackage",
+      "ListPackages",
+      "ListUpdatablePackages",
+      "UpdatePackage"
+    ],
+    "IStreamWrapper": [
+      "read__",
+      "read___3BII"
+    ],
+    "OStreamWrapper": [
+      "flush",
+      "write___3BII",
+      "write__I"
+    ],
+    "AndroidBluetoothAdapter": [
+      "isCanceled"
+    ]
+  },
+  "counterparts": {
+    "EngineInterface.InitNativeEngineInterface": {
+      "web": [
+        "CSProEngine"
+      ],
+      "note": "new Module.CSProEngine() creates the engine's interface"
+    },
+    "EngineInterface.SetAndroidEnvironmentVariables": {
+      "web": [
+        "setEnvironment"
+      ],
+      "note": "the folders and the base URL of the file server, as one JSON object"
+    },
+    "EngineInterface.ActionInvokerCreateWebController": {
+      "web": [
+        "actionInvokerCreateWebView"
+      ],
+      "note": "the page gets the ID of a web view in place of a pointer"
+    },
+    "EngineInterface.ActionInvokerCancelAndWaitOnActionsInProgress": {
+      "web": [
+        "actionInvokerReleaseWebView"
+      ],
+      "note": "releasing a web view cancels the actions that it has in progress"
+    },
+    "EngineInterface.RunActionInvoker": {
+      "web": [
+        "runActions",
+        "processAction"
+      ],
+      "note": "a list of actions, or one action, run for the page that hosts the engine"
+    },
+    "EngineInterface.PrevField": {
+      "web": [
+        "previousField"
+      ],
+      "note": ""
+    },
+    "EngineInterface.GetSystemControlled": {
+      "web": [
+        "isSystemControlled"
+      ],
+      "note": ""
+    },
+    "EngineInterface.Stop": {
+      "web": [
+        "onStop"
+      ],
+      "note": ""
+    },
+    "EngineInterface.StopCode": {
+      "web": [
+        "getStopCode"
+      ],
+      "note": ""
+    },
+    "EngineInterface.RunUserTriggedStop": {
+      "web": [
+        "runUserTriggeredStop"
+      ],
+      "note": ""
+    },
+    "EngineInterface.SavePartial": {
+      "web": [
+        "partialSave"
+      ],
+      "note": ""
+    },
+    "EngineInterface.OnProgressDialogCancel": {
+      "web": [
+        "cancelProgressDialog"
+      ],
+      "note": ""
+    },
+    "EngineInterface.HtmlMapNotifyLifecycle": {
+      "web": [
+        "mapNotifyClosed"
+      ],
+      "note": "a map in a page has one event of its lifecycle that the engine waits for: that it was closed"
+    },
+    "EngineInterface.HtmlMapNotifyWebMessageReceived": {
+      "web": [
+        "mapNotifyWebMessage"
+      ],
+      "note": ""
+    },
+    "EngineInterface.GetThreadWaitId": {
+      "web": [],
+      "note": "Android runs the engine on a thread of its own and wakes it with these; here a call that waits for the page is suspended (JavaScript Promise Integration) and resumes when the host's Promise settles"
+    },
+    "EngineInterface.SetThreadWaitComplete": {
+      "web": [],
+      "note": "see GetThreadWaitId; a dialog's result reaches the engine as the answer of the host method ui.showHtmlDialog or through the action UI.closeDialog"
+    },
+    "CNPifFile.LoadPif": {
+      "web": [
+        "getPffInfo"
+      ],
+      "note": "one call reads the PFF and gives all of the values below"
+    },
+    "CNPifFile.ClosePif": {
+      "web": [],
+      "note": "getPffInfo keeps nothing open"
+    },
+    "CNPifFile.GetDescription": {
+      "web": [
+        "getPffInfo"
+      ],
+      "note": "description"
+    },
+    "CNPifFile.IsAppTypeEntry": {
+      "web": [
+        "getPffInfo"
+      ],
+      "note": "isEntryApplication"
+    },
+    "CNPifFile.GetShowInApplicationListing": {
+      "web": [
+        "getPffInfo"
+      ],
+      "note": "showInApplicationListing"
+    },
+    "CNPifFile.GetInputFilename": {
+      "web": [
+        "getPffInfo"
+      ],
+      "note": "inputFilename"
+    },
+    "CNPifFile.GetAppFilename": {
+      "web": [
+        "getPffInfo"
+      ],
+      "note": "appFilename"
+    },
+    "CNPifFile.GetExternalFilenames": {
+      "web": [
+        "getPffInfo"
+      ],
+      "note": "externalFilenames"
+    },
+    "CNPifFile.GetUserFilenames": {
+      "web": [
+        "getPffInfo"
+      ],
+      "note": "userFilenames"
+    },
+    "CNPifFile.GetWriteFilename": {
+      "web": [
+        "getPffInfo"
+      ],
+      "note": "writeFilename"
+    },
+    "CNPifFile.GetOnExitFilename": {
+      "web": [
+        "getPffInfo"
+      ],
+      "note": "onExitFilename"
+    },
+    "CNPifFile.CreatePffFromIntentExtras": {
+      "web": [
+        "createPffWithProperties"
+      ],
+      "note": "the properties come as a JSON object in place of the extras of an intent"
+    },
+    "CNPifFile.CreatePffFromDeepLinkUrl": {
+      "web": [
+        "createPffFromDeepLink"
+      ],
+      "note": ""
+    },
+    "CDEField.setNote": {
+      "web": [
+        "setFieldNote"
+      ],
+      "note": "a field is named by its index on the page"
+    },
+    "CDEField.setBlankValue": {
+      "web": [
+        "setFieldBlank"
+      ],
+      "note": ""
+    },
+    "CDEField.setNumericValue": {
+      "web": [
+        "setFieldNumericValue"
+      ],
+      "note": ""
+    },
+    "CDEField.setAlphaValue": {
+      "web": [
+        "setFieldAlphaValue"
+      ],
+      "note": ""
+    },
+    "CDEField.setSelectedIndex": {
+      "web": [
+        "setFieldSelectedIndex"
+      ],
+      "note": ""
+    },
+    "CDEField.setCheckedIndices": {
+      "web": [
+        "setFieldCheckedIndices"
+      ],
+      "note": ""
+    },
+    "EntryPage.GetOccurrenceLabel": {
+      "web": [
+        "getCurrentPage"
+      ],
+      "note": "occurrenceLabel of the page object"
+    },
+    "EntryPage.GetBlockName": {
+      "web": [
+        "getCurrentPage"
+      ],
+      "note": "blockName"
+    },
+    "EntryPage.GetBlockLabel": {
+      "web": [
+        "getCurrentPage"
+      ],
+      "note": "blockLabel"
+    },
+    "EntryPage.GetBlockQuestionTextUrl": {
+      "web": [
+        "getCurrentPage"
+      ],
+      "note": "blockQuestionTextUrl, when the block has question text"
+    },
+    "EntryPage.GetBlockHelpTextUrl": {
+      "web": [
+        "getCurrentPage"
+      ],
+      "note": "blockHelpTextUrl, when the block has help text"
+    },
+    "EntryPage.GetPageFields": {
+      "web": [
+        "getCurrentPage"
+      ],
+      "note": "fields"
+    },
+    "SyncListenerWrapper.onProgress": {
+      "web": [],
+      "note": "progress is shown by the host methods ui.showProgressDialog, ui.updateProgressDialog and ui.hideProgressDialog"
+    },
+    "SyncListenerWrapper.setTotal": {
+      "web": [],
+      "note": "see onProgress: the engine gives the host a percentage"
+    },
+    "SyncListenerWrapper.getTotal": {
+      "web": [],
+      "note": "see onProgress"
+    },
+    "SyncListenerWrapper.isCanceled": {
+      "web": [
+        "cancelProgressDialog"
+      ],
+      "note": "the page tells the engine that the user canceled"
+    },
+    "DeploymentPackageDownloader.CreateNativeInstance": {
+      "web": [
+        "DeploymentPackageDownloader"
+      ],
+      "note": "new Module.DeploymentPackageDownloader()"
+    },
+    "DeploymentPackageDownloader.CleanupNativeInstance": {
+      "web": [
+        "DeploymentPackageDownloader"
+      ],
+      "note": "delete() of the object, and disconnect"
+    },
+    "IStreamWrapper.read__": {
+      "web": [],
+      "note": "Android hands Java streams to the engine for HTTP and Bluetooth; here the body of a request and of a response cross as bytes through the host method http.request"
+    },
+    "IStreamWrapper.read___3BII": {
+      "web": [],
+      "note": "see read__"
+    },
+    "OStreamWrapper.write__I": {
+      "web": [],
+      "note": "see IStreamWrapper.read__"
+    },
+    "OStreamWrapper.write___3BII": {
+      "web": [],
+      "note": "see IStreamWrapper.read__"
+    },
+    "OStreamWrapper.flush": {
+      "web": [],
+      "note": "see IStreamWrapper.read__"
+    },
+    "AndroidBluetoothAdapter.isCanceled": {
+      "web": [],
+      "note": "a web page has no Bluetooth connection between devices, so synchronization over Bluetooth is not offered"
+    }
+  }
+}

@@ -1,0 +1,204 @@
+[FormFile]
+Version=CSPro 8.0
+Name=FIELD_TYPES_FF
+Label=Field Types
+DefaultTextFont=-013 0000 0000 0000 0700 0000 0000 0000 0000 0000 0000 0000 0000 Arial
+FieldEntryFont=0018 0000 0000 0000 0600 0000 0000 0000 0000 0000 0000 0000 0000 Courier New
+Type=SystemControlled
+
+[Dictionaries]
+File=.\FieldTypes.dcf
+
+[Form]
+Name=FORM000
+Label=(Id Items)
+Level=1
+Size=300,300
+
+Item=FT_ID
+
+[EndForm]
+
+[Form]
+Name=FORM001
+Label=Field Types Record
+Level=1
+Repeat=FT_REC
+Size=300,300
+
+Item=FT_TEXT
+Item=FT_UPPER
+Item=FT_MULTILINE
+Item=FT_NUMBER
+Item=FT_DOUBLE
+Item=FT_DECIMAL
+Item=FT_RADIO
+Item=FT_CHECK
+Item=FT_DROP_DOWN
+Item=FT_COMBO
+Item=FT_DATE
+Item=FT_MONTH
+Item=FT_SLIDER
+Item=FT_TOGGLE
+Item=FT_BARCODE
+Item=FT_LAST
+
+[EndForm]
+
+[Level]
+Name=FT_LEVEL
+Label=Field Types
+
+[Group]
+Required=Yes
+Name=IDS0_EDT
+Label=(Id Items)
+Form=1
+Max=1
+
+[Field]
+Name=FT_ID
+Label=Case number
+FieldLabelType=DictionaryLabel
+Item=FT_ID,FIELD_TYPES_DICT
+Form=1
+
+[EndGroup]
+
+[Group]
+Required=Yes
+Name=FT_REC_EDT
+Label=Field Types Record
+Form=2
+Type=Record
+TypeName=FT_REC
+Max=1
+
+[Field]
+Name=FT_TEXT
+Label=Text
+FieldLabelType=DictionaryLabel
+Item=FT_TEXT,FIELD_TYPES_DICT
+Form=2
+
+[Field]
+Name=FT_UPPER
+Label=Upper case text
+FieldLabelType=DictionaryLabel
+Item=FT_UPPER,FIELD_TYPES_DICT
+UpperCase=Yes
+Form=2
+
+[Field]
+Name=FT_MULTILINE
+Label=Text of several lines
+FieldLabelType=DictionaryLabel
+Item=FT_MULTILINE,FIELD_TYPES_DICT
+UseUnicodeTextBox=Yes
+AllowMultiLine=Yes
+Form=2
+
+[Field]
+Name=FT_NUMBER
+Label=Number
+FieldLabelType=DictionaryLabel
+Item=FT_NUMBER,FIELD_TYPES_DICT
+Form=2
+
+[Field]
+Name=FT_DOUBLE
+Label=Twice the number
+FieldLabelType=DictionaryLabel
+Item=FT_DOUBLE,FIELD_TYPES_DICT
+Protected=Yes
+Form=2
+
+[Field]
+Name=FT_DECIMAL
+Label=Number with decimals
+FieldLabelType=DictionaryLabel
+Item=FT_DECIMAL,FIELD_TYPES_DICT
+Form=2
+
+[Field]
+Name=FT_RADIO
+Label=Radio buttons
+FieldLabelType=DictionaryLabel
+Item=FT_RADIO,FIELD_TYPES_DICT
+CaptureType=RadioButton
+Form=2
+
+[Field]
+Name=FT_CHECK
+Label=Check boxes
+FieldLabelType=DictionaryLabel
+Item=FT_CHECK,FIELD_TYPES_DICT
+CaptureType=CheckBox
+Form=2
+
+[Field]
+Name=FT_DROP_DOWN
+Label=Drop-down list
+FieldLabelType=DictionaryLabel
+Item=FT_DROP_DOWN,FIELD_TYPES_DICT
+CaptureType=DropDown
+Form=2
+
+[Field]
+Name=FT_COMBO
+Label=Combo box
+FieldLabelType=DictionaryLabel
+Item=FT_COMBO,FIELD_TYPES_DICT
+CaptureType=ComboBox
+Form=2
+
+[Field]
+Name=FT_DATE
+Label=Date
+FieldLabelType=DictionaryLabel
+Item=FT_DATE,FIELD_TYPES_DICT
+CaptureType=Date
+CaptureDateFormat=YYYYMMDD
+Form=2
+
+[Field]
+Name=FT_MONTH
+Label=Month and year
+FieldLabelType=DictionaryLabel
+Item=FT_MONTH,FIELD_TYPES_DICT
+CaptureType=Date
+CaptureDateFormat=MMYYYY
+Form=2
+
+[Field]
+Name=FT_SLIDER
+Label=Slider
+FieldLabelType=DictionaryLabel
+Item=FT_SLIDER,FIELD_TYPES_DICT
+CaptureType=Slider
+Form=2
+
+[Field]
+Name=FT_TOGGLE
+Label=Toggle button
+FieldLabelType=DictionaryLabel
+Item=FT_TOGGLE,FIELD_TYPES_DICT
+CaptureType=ToggleButton
+Form=2
+
+[Field]
+Name=FT_BARCODE
+Label=Barcode
+FieldLabelType=DictionaryLabel
+Item=FT_BARCODE,FIELD_TYPES_DICT
+CaptureType=Barcode
+Form=2
+
+[Field]
+Name=FT_LAST
+Label=Last field
+FieldLabelType=DictionaryLabel
+Item=FT_LAST,FIELD_TYPES_DICT
+Form=2
+
+[EndGroup]

@@ -1,9 +1,9 @@
 package gov.census.cspro.location
 
 import gov.census.cspro.platform.LocationData
-import kotlinx.datetime.Instant
-import kotlinx.datetime.TimeZone
+import kotlinx.datetime.TimeZoneContext
 import kotlinx.datetime.toLocalDateTime
+import kotlin.time.Instant
 
 /**
  * Common GPS Reader interface
@@ -28,7 +28,7 @@ data class GpsReading(
     fun toGpsString(): String {
         val timeStr = if (readTime > 0) {
             val date = Instant.fromEpochMilliseconds(readTime)
-                .toLocalDateTime(TimeZone.currentSystemDefault())
+                .toLocalDateTime(TimeZoneContext.System.currentTimeZone())
             "${date.hour.toString().padStart(2, '0')}${date.minute.toString().padStart(2, '0')}${date.second.toString().padStart(2, '0')}"
         } else {
             "000000"

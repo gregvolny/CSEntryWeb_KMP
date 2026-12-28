@@ -1,0 +1,18 @@
+// Levels: an application of the engine's tests with what the other test applications do not have: two
+// levels (a household, and the people of the household), two languages, an ID field that is persistent,
+// a value set with a code for a refusal, and the settings of a synchronization of its own. The operator
+// controls the entry: the engine does not keep to a path.
+//
+// The engine runs the compiled application (Levels.pen). After a change here, compile it again with
+// the CSEntry of the same CSPro version (scripts/compile-pen.ps1).
+PROC GLOBAL
+
+PROC LEVELS_FF
+
+PROC LV_NAME
+
+    // a check of the application
+    if LV_NAME = "" then
+        errmsg(100);
+        reenter;
+    endif;

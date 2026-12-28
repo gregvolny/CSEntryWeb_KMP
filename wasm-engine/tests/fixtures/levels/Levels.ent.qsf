@@ -1,0 +1,14 @@
+---
+fileType: Question Text
+version: CSPro 8.1
+languages:
+  - name: EN
+    label: English
+  - name: FR
+    label: Français
+questions:
+  - name: LEVELS_DICT.LV_ROOMS
+    conditions:
+      - questionText:
+          EN: '<p>How many rooms does the household use?</p>'
+          FR: '<p>Combien de pièces le ménage occupe-t-il ?</p>'

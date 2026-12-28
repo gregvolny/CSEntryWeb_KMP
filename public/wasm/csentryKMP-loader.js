@@ -1,101 +1,72 @@
-// CSEntry KMP WASM Module Loader
-// This script loads the Emscripten-compiled csentryKMP.js ES module
-// and initializes it fully before exposing to the Kotlin bundle
+// Loads the CSPro engine into the page and gives it the page as its host.
+//
+// When the engine is ready:
+//   window.CSEntry         { Module, engine, host, storage }
+//   window.CSProModule     the engine's module (the functions of wasm-engine/api/engine-calls.json)
+//   'csentryKMPReady'      an event on window, with the same object as its detail
+// When it cannot be loaded:
+//   window.csentryKMPError the error
+//   'csentryKMPError'      an event on window, with the error as its detail
+//
+// window.CSEntryReady is a Promise of the object, for a script that would rather wait than listen.
+// A page can set window.CSEntryOptions = { host: {...}, storage: {...} } before this script runs to change
+// what createCSEntryHost and createCSEntryStorage are given.
 
-// Helper to log via CSEntryLogger if available, otherwise console
-function logToFile(level, message, data) {
-    if (typeof window !== 'undefined' && window.logger) {
-        const method = level === 'ERROR' ? 'error' : level === 'WARN' ? 'warn' : 'info';
-        window.logger[method](message, data);
-    } else {
-        const consoleMethod = level === 'ERROR' ? console.error : level === 'WARN' ? console.warn : console.log;
-        consoleMethod('[WASM]', message, data || '');
+import { createCSEntryHost } from './csentry-host.js';
+import { createCSEntryStorage } from './csentry-storage.js';
+
+async function load() {
+    // The engine waits for the page (a dialog, a server) by suspending its WebAssembly stack, which needs
+    // JavaScript Promise Integration: Chrome and Edge 137, Firefox 153, Safari 27.
+    if (typeof WebAssembly !== 'object' || typeof WebAssembly.Suspending !== 'function') {
+        throw new Error('This browser cannot run CSEntry: it lacks WebAssembly JavaScript Promise Integration ' +
+                        '(Chrome or Edge 137, Firefox 153, Safari 27, or a later version).');
     }
+
+    const options = window.CSEntryOptions ?? {};
+    const host = createCSEntryHost(options.host);
+
+    const { default: createModule } = await import('./csentryKMP.js');
+
+    const Module = await createModule({
+        csproHost: host,
+        locateFile: name => new URL(name, import.meta.url).href,
+        print: text => console.log(`[engine] ${text}`),
+        printErr: text => console.warn(`[engine] ${text}`),
+    });
+
+    host.attach(Module);
+
+    // What the browser keeps for this site is put back before the engine looks at any file, and the page
+    // is ready to serve the engine's own pages before the engine shows one.
+    const [storage] = await Promise.all([createCSEntryStorage(Module, options.storage), host.ready]);
+
+    // the engine reads where its files are served when it is first asked for one
+    Module.setEnvironment(JSON.stringify({ fileServerBaseUrl: host.fileServerBaseUrl }));
+
+    const engine = new Module.CSProEngine();
+
+    // data that was written is kept before the browser may discard the page
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') storage.save();
+    });
+
+    return { Module, engine, host, storage };
 }
 
-(async function() {
-    try {
-        logToFile('INFO', '[csentryKMP-loader] Loading csentryKMP.js ES module...');
-        
-        // Dynamically import the ES module
-        const module = await import('./csentryKMP.js');
-        
-        // Get the factory function (default export)
-        const createCSEntryKMPModule = module.default || module.createCSEntryKMPModule;
-        
-        if (typeof createCSEntryKMPModule !== 'function') {
-            throw new Error('createCSEntryKMPModule not found in module');
-        }
-        
-        logToFile('INFO', '[csentryKMP-loader] Factory function obtained, initializing module...');
-        
-        // Actually call the factory to initialize the module
-        // The engine can emit extremely verbose VFS registration logs (hundreds/thousands of lines).
-        // Filter those to avoid the appearance of an "infinite loop" and keep DevTools responsive.
-        let vfsRegisteredCount = 0;
-        const shouldSuppressVfsLog = (text) => {
-            if (typeof text !== 'string') return false;
-            // Typical lines: "[WASM-VFS] Registered: cspro-virtual://html/123.html"
-            if (text.includes('[WASM-VFS] Registered:')) {
-                vfsRegisteredCount++;
-                // Keep a tiny sample + periodic progress.
-                if (vfsRegisteredCount <= 5) return false;
-                if (vfsRegisteredCount % 250 === 0) {
-                    logToFile('INFO', `[WASM-VFS] Registered: (${vfsRegisteredCount} total so far)`);
-                }
-                return true;
-            }
-            return false;
-        };
-
-        const moduleConfig = {
-            onRuntimeInitialized: function() {
-                logToFile('INFO', '[csentryKMP-loader] ✅ Emscripten runtime initialized!');
-                logToFile('INFO', '[csentryKMP-loader] CSProEngine available: ' + (typeof this.CSProEngine));
-            },
-            print: function(text) {
-                if (shouldSuppressVfsLog(text)) return;
-                logToFile('INFO', text);
-            },
-            printErr: function(text) { logToFile('ERROR', text); },
-            onAbort: function(what) { logToFile('ERROR', '[WASM ABORT] ' + what); },
-            locateFile: function(path, prefix) {
-                logToFile('INFO', '[csentryKMP-loader] locateFile: ' + path);
-                // Files are in the same /wasm/ directory
-                return '/wasm/' + path;
-            }
-        };
-        
-        logToFile('INFO', '[csentryKMP-loader] Calling factory with config...');
-        const wasmModule = await createCSEntryKMPModule(moduleConfig);
-        
-        logToFile('INFO', '[csentryKMP-loader] Factory returned, module type: ' + (typeof wasmModule));
-        logToFile('INFO', '[csentryKMP-loader] Module keys: ' + JSON.stringify(Object.keys(wasmModule || {}).slice(0, 30)));
-        logToFile('INFO', '[csentryKMP-loader] CSProEngine: ' + (typeof wasmModule?.CSProEngine));
-        logToFile('INFO', '[csentryKMP-loader] ccall: ' + (typeof wasmModule?.ccall));
-        logToFile('INFO', '[csentryKMP-loader] FS: ' + (typeof wasmModule?.FS));
-        
-        // Expose the initialized module globally
-        window.CSProModule = wasmModule;
-        window.createCSEntryKMPModule = createCSEntryKMPModule;
-        self.createCSEntryKMPModule = createCSEntryKMPModule;
-        
-        // Also expose as a module-like object
-        window.csentryKMPModule = {
-            default: createCSEntryKMPModule,
-            createCSEntryKMPModule: createCSEntryKMPModule,
-            module: wasmModule
-        };
-        
-        logToFile('INFO', '[csentryKMP-loader] ✅ Module initialized and exposed globally');
-        
-        // Dispatch event to notify when ready
-        window.dispatchEvent(new CustomEvent('csentryKMPReady', { 
-            detail: { createCSEntryKMPModule, module: wasmModule } 
-        }));
-        
-    } catch (error) {
-        logToFile('ERROR', '[csentryKMP-loader] ❌ Failed to load/initialize csentryKMP.js: ' + error.message, { stack: error.stack });
+window.CSEntryReady = load().then(
+    csentry => {
+        window.CSEntry = csentry;
+        window.CSProModule = csentry.Module;
+        window.dispatchEvent(new CustomEvent('csentryKMPReady', { detail: csentry }));
+        return csentry;
+    },
+    error => {
+        console.error('CSEntry: the engine could not be loaded.', error);
         window.csentryKMPError = error;
-    }
-})();
+        window.dispatchEvent(new CustomEvent('csentryKMPError', { detail: error }));
+        throw error;
+    });
+
+// a page that only listens for the events does not see the rejection as an unhandled one
+window.CSEntryReady.catch(() => {});

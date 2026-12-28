@@ -6,226 +6,212 @@ import org.w3c.dom.HTMLDivElement
 import org.w3c.dom.HTMLElement
 
 /**
- * Web equivalent of Android's NavigationFragment
- * Displays the case tree (sidebar) for navigating through the questionnaire
- * 
- * Mirrors Android CSEntryDroid UI exactly, with hierarchical tree nodes,
- * icons, and occurrence indicators.
+ * The case tree: the case that is being entered as its levels, groups, occurrences and fields, with the
+ * value of each field. A click on a field asks the engine to go there.
+ *
+ * This is the counterpart of the Android CSEntry's NavigationFragment, and has its two options: the items
+ * are shown by their labels or by their names, and in a system controlled application the fields that
+ * were skipped are left out unless the user asks for them. The browser keeps both choices.
  */
 class NavigationFragment : BaseFragment() {
-    private var container: HTMLDivElement? = null
-    private var caseTree: List<CaseTreeNode> = emptyList()
-    
-    override fun onCreateView() {
-        container = document.createElement("div") as HTMLDivElement
-        container?.id = "navigation-root"
-        container?.className = "navigation-fragment"
-        
-        val parent = document.getElementById("navigation-fragment")
-        parent?.innerHTML = ""
-        parent?.appendChild(container!!)
-    }
-    
-    fun updateCaseTree(nodes: List<CaseTreeNode>) {
-        caseTree = nodes
-        // Debug: print case tree structure
-        println("[NavigationFragment] updateCaseTree: ${nodes.size} root nodes")
-        for (node in nodes) {
-            printNodeTree(node, 0)
+
+    private var root: HTMLDivElement? = null
+    private var tree: HTMLElement? = null
+    private var caseTree: CaseTreeNode? = null
+    private var filter = ""
+
+    private var showLabels = Preferences.caseTreeShowsLabels
+    private var showSkippedFields = Preferences.caseTreeShowsSkippedFields
+
+    /**
+     * Whether the application that is open is system controlled. Only then can skipped fields be left out:
+     * an operator controlled application colors its fields differently, and fields would disappear from the
+     * tree as the user moves back.
+     */
+    var systemControlled = true
+        set(value) {
+            field = value
+            render()
         }
-        // Auto-expand to show current node
-        expandToCurrentNode(caseTree)
+
+    private val hidesSkippedFields: Boolean get() = systemControlled && !showSkippedFields
+
+    // the groups that the user opened or closed, by the ID of the node; the others follow the current field
+    private val expandedByUser = mutableMapOf<Int, Boolean>()
+
+    /** The user chose a field of the tree. */
+    var onFieldChosen: ((CaseTreeNode) -> Unit)? = null
+
+    /** The user closed the tree. */
+    var onCloseRequested: (() -> Unit)? = null
+
+    override fun onCreateView(): Any? {
+        val host = document.getElementById("navigation-fragment") as? HTMLElement ?: return null
+        val list = div("case-tree") { setAttribute("role", "tree") }
+
+        val element = div("navigation-fragment") {
+            id = "navigation-root"
+            add(
+                div("navigation-header") {
+                    add(
+                        div("nav-header-row") {
+                            add(
+                                heading(3, "Case Navigation"),
+                                menuButton("Options of the case tree", ::optionItems, buttonClass = "btn-close-nav"),
+                                iconButton("btn-close-nav", Icons.CLOSE, "Close", size = 20) { onCloseRequested?.invoke() },
+                            )
+                        },
+                        div("navigation-search") {
+                            add(textInput("search") {
+                                placeholder = "Search items..."
+                                setAttribute("aria-label", "Search the case tree")
+                                on("input") {
+                                    filter = value.trim()
+                                    render()
+                                }
+                            })
+                        },
+                    )
+                },
+                list,
+            )
+        }
+
+        host.clear()
+        host.appendChild(element)
+
+        tree = list
+        root = element
+        return element
+    }
+
+    override fun onDestroyView() {
+        root = null
+        tree = null
+        caseTree = null
+        super.onDestroyView()
+    }
+
+    /** Shows the tree that the engine gives; nothing when no case is being entered. */
+    fun showCaseTree(node: CaseTreeNode?) {
+        caseTree = node
         render()
     }
-    
-    private fun printNodeTree(node: CaseTreeNode, level: Int) {
-        val indent = "  ".repeat(level)
-        println("$indent[Node] id=${node.id} type=${node.type} label='${node.label}' expanded=${node.expanded} children=${node.children.size}")
-        for (child in node.children) {
-            printNodeTree(child, level + 1)
-        }
-    }
-    
-    private fun render() {
-        val root = container ?: return
-        
-        // Match Android layout: fragment_navigation_drawer.xml
-        val html = StringBuilder()
-        
-        html.append("""
-            <div class="navigation-header">
-                <div class="nav-header-row">
-                    <h3>Case Navigation</h3>
-                    <button id="btn-close-nav" class="btn-close-nav" title="Close">
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
-                            <path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/>
-                        </svg>
-                    </button>
-                </div>
-                <div class="navigation-search">
-                    <input type="text" placeholder="Search items..." id="nav-search" />
-                </div>
-            </div>
-            <div class="case-tree">
-        """)
-        
-        // Render tree nodes recursively
-        for (node in caseTree) {
-            html.append(renderNode(node, 0))
-        }
-        
-        html.append("</div>") // Close case-tree
-        
-        root.innerHTML = html.toString()
-        attachNodeListeners()
-    }
-    
-    private fun renderNode(node: CaseTreeNode, level: Int): String {
-        val paddingLeft = level * 16 + 12
-        val hasChildren = node.children.isNotEmpty()
-        val expandIcon = if (hasChildren) {
-            if (node.expanded) "▼" else "▶"
-        } else {
-            ""  // No icon for leaf nodes
-        }
-        
-        // Build CSS classes based on node type and state
-        // Match Android CaseTreeNode constants: ITEM_LEVEL, ITEM_GROUP, ITEM_FIELD, etc.
-        val nodeClasses = StringBuilder("tree-node")
-        
-        // Node type classes
-        when (node.type) {
-            CaseTreeNode.ITEM_LEVEL, CaseTreeNode.ITEM_GROUP, 
-            CaseTreeNode.ITEM_GROUP_PLACEHOLDER, CaseTreeNode.ITEM_GROUP_OCCURRENCE -> {
-                nodeClasses.append(" group-node")
-            }
-            CaseTreeNode.ITEM_FIELD -> {
-                nodeClasses.append(" field-node")
-            }
-        }
-        
-        // Color/state classes (matching Android FRM_FIELDCOLOR constants)
-        when (node.color) {
-            CaseTreeNode.FRM_FIELDCOLOR_CURRENT -> nodeClasses.append(" current-node field-color-current")
-            CaseTreeNode.FRM_FIELDCOLOR_VISITED -> nodeClasses.append(" field-color-visited")
-            CaseTreeNode.FRM_FIELDCOLOR_SKIPPED -> nodeClasses.append(" field-color-skipped")
-            CaseTreeNode.FRM_FIELDCOLOR_NEVERVISITED -> nodeClasses.append(" field-color-nevervisited")
-            CaseTreeNode.FRM_FIELDCOLOR_PROTECTED -> nodeClasses.append(" field-color-protected")
-            CaseTreeNode.FRM_FIELDCOLOR_PARENT -> nodeClasses.append(" field-color-parent")
-        }
-        
-        if (!node.visible) nodeClasses.append(" node-hidden")
-        
-        // Count children for occurrence badge (for rosters/groups)
-        val childCount = if (hasChildren && node.type != CaseTreeNode.ITEM_FIELD) {
-            node.children.size
-        } else {
-            0
-        }
-        
-        val html = StringBuilder()
-        
-        // Render based on node type (matching Android layouts)
-        if (node.type == CaseTreeNode.ITEM_FIELD) {
-            // Field node - Android case_tree_field_node.xml: label + value stacked
-            html.append("""
-                <div class="$nodeClasses" data-node-id="${node.id}" style="padding-left: ${paddingLeft}px;">
-                    <span class="node-label">${node.label}</span>
-                    ${if (node.value.isNotEmpty()) "<span class='node-value'>${node.value}</span>" else ""}
-                </div>
-            """)
-        } else {
-            // Group node - Android case_tree_group_node.xml: label + occurrence badge
-            html.append("""
-                <div class="$nodeClasses" data-node-id="${node.id}" style="padding-left: ${paddingLeft}px;">
-                    ${if (expandIcon.isNotEmpty()) "<span class='expand-icon'>$expandIcon</span>" else ""}
-                    <span class="node-label">${node.label}</span>
-                    ${if (childCount > 0) "<span class='occurrence-badge'>$childCount</span>" else ""}
-                </div>
-            """)
-        }
-        
-        // Render children if expanded
-        if (node.expanded && hasChildren) {
-            for (child in node.children) {
-                html.append(renderNode(child, level + 1))
-            }
-        }
-        
-        return html.toString()
-    }
-    
-    private fun attachNodeListeners() {
-        val root = container ?: return
-        val nodes = root.querySelectorAll(".tree-node")
-        
-        for (i in 0 until nodes.length) {
-            val nodeElement = nodes.item(i) as? HTMLElement ?: continue
-            val nodeId = nodeElement.getAttribute("data-node-id")?.toIntOrNull() ?: continue
-            
-            nodeElement.addEventListener("click", {
-                onNodeClicked(nodeId)
+
+    private fun optionItems(): List<MenuItem> = buildList {
+        add(MenuItem(if (showLabels) "Show Names" else "Show Labels") {
+            showLabels = !showLabels
+            Preferences.caseTreeShowsLabels = showLabels
+            render()
+        })
+
+        if (systemControlled) {
+            add(MenuItem(if (showSkippedFields) "Hide Skipped Fields" else "Show Skipped Fields") {
+                showSkippedFields = !showSkippedFields
+                Preferences.caseTreeShowsSkippedFields = showSkippedFields
+                render()
             })
         }
-        
-        // Close button listener
-        val closeBtn = document.getElementById("btn-close-nav") as? HTMLElement
-        closeBtn?.addEventListener("click", {
-            val sidebar = document.getElementById("navigation-sidebar")
-            // Desktop uses width-based collapse ("collapsed"), while mobile uses overlay ("open").
-            // Ensure the sidebar actually hides in both modes.
-            sidebar?.classList?.remove("open")
-            sidebar?.classList?.add("collapsed")
-        })
     }
-    
-    private fun onNodeClicked(nodeId: Int) {
-        println("[NavigationFragment] Node clicked: $nodeId")
-        
-        // Find the node and toggle expansion or navigate to field
-        val node = findNodeById(caseTree, nodeId)
-        if (node != null) {
-            if (node.type == CaseTreeNode.ITEM_FIELD) {
-                // Field node clicked - navigate to this field
-                // TODO: Call engine to navigate to this field
-                println("[NavigationFragment] Navigating to field: ${node.label}")
-            } else {
-                // Group node clicked - toggle expansion
-                node.expanded = !node.expanded
-                println("[NavigationFragment] Toggled expansion for ${node.label}: ${node.expanded}")
-                render()
-            }
-        }
+
+    /** While the engine works, the tree cannot be used. */
+    fun setEnabled(enabled: Boolean) {
+        root?.setInert(!enabled)
     }
-    
-    /**
-     * Find a node by ID in the tree recursively
-     */
-    private fun findNodeById(nodes: List<CaseTreeNode>, nodeId: Int): CaseTreeNode? {
-        for (node in nodes) {
-            if (node.id == nodeId) return node
-            val found = findNodeById(node.children, nodeId)
-            if (found != null) return found
-        }
-        return null
-    }
-    
-    /**
-     * Expand all nodes from root to the current field
-     */
-    private fun expandToCurrentNode(nodes: List<CaseTreeNode>): Boolean {
-        var foundCurrent = false
-        for (node in nodes) {
-            if (node.color == CaseTreeNode.FRM_FIELDCOLOR_CURRENT) {
-                foundCurrent = true
-            } else if (node.children.isNotEmpty()) {
-                val childHasCurrent = expandToCurrentNode(node.children)
-                if (childHasCurrent) {
-                    node.expanded = true
-                    foundCurrent = true
+
+    private fun render() {
+        val list = tree ?: return
+        list.clear()
+
+        val top = caseTree ?: return
+        var current: HTMLElement? = null
+
+        fun addNode(node: CaseTreeNode, depth: Int) {
+            if (!isShown(node) || !matchesFilter(node)) return
+
+            val isField = node.type == CaseTreeNode.ITEM_FIELD
+            val hasChildren = node.children.any(::isShown)
+            val open = filter.isNotEmpty() || isExpanded(node)
+            val text = textOf(node)
+
+            val row = div(nodeClasses(node)) {
+                style.paddingLeft = "${depth * 16 + 12}px"
+                setAttribute("role", "treeitem")
+                setAttribute("aria-level", (depth + 1).toString())
+
+                if (isField) {
+                    add(span("node-label", text))
+                    if (node.value.isNotEmpty()) add(span("node-value", node.value))
+                } else {
+                    if (hasChildren) {
+                        add(span("expand-icon", if (open) "\u25BC" else "\u25B6"))
+                        setAttribute("aria-expanded", open.toString())
+                    }
+
+                    add(span("node-label", text))
+
+                    // the number of occurrences of a group that repeats
+                    val occurrences = node.children.count { it.type == CaseTreeNode.ITEM_GROUP_OCCURRENCE }
+                    if (occurrences > 0) add(span("occurrence-badge", occurrences.toString()))
                 }
             }
+
+            row.actsAsButton("treeitem")
+            row.onClick {
+                if (isField) {
+                    onFieldChosen?.invoke(node)
+                } else if (hasChildren) {
+                    expandedByUser[node.id] = !open
+                    render()
+                }
+            }
+
+            if (node.color == CaseTreeNode.FRM_FIELDCOLOR_CURRENT) current = row
+
+            list.add(row)
+
+            if (open) {
+                for (child in node.children) addNode(child, depth + 1)
+            }
         }
-        return foundCurrent
+
+        addNode(top, 0)
+
+        current?.scrollIntoViewIfNeeded()
+    }
+
+    // a group is open when the user opened it, or when it holds the field that the engine is on;
+    // the levels are open from the start
+    private fun isExpanded(node: CaseTreeNode): Boolean =
+        expandedByUser[node.id] ?: (node.type == CaseTreeNode.ITEM_LEVEL || node.isCurrentGroup)
+
+    // the label of an item, or its name when the user asked for names
+    private fun textOf(node: CaseTreeNode): String = if (showLabels || node.name.isEmpty()) node.label else node.name
+
+    // a field that was skipped is left out, with what is under it, unless the user asked for skipped fields
+    private fun isShown(node: CaseTreeNode): Boolean =
+        node.visible && !(hidesSkippedFields && node.color == CaseTreeNode.FRM_FIELDCOLOR_SKIPPED)
+
+    // with a search text, a node is shown when its text or value has the text, or when a node under it does
+    private fun matchesFilter(node: CaseTreeNode): Boolean {
+        if (filter.isEmpty()) return true
+
+        return textOf(node).contains(filter, ignoreCase = true) ||
+            node.value.contains(filter, ignoreCase = true) ||
+            node.children.any { isShown(it) && matchesFilter(it) }
+    }
+
+    private fun nodeClasses(node: CaseTreeNode): String = buildString {
+        append("tree-node")
+        append(if (node.type == CaseTreeNode.ITEM_FIELD) " field-node" else " group-node")
+
+        when (node.color) {
+            CaseTreeNode.FRM_FIELDCOLOR_CURRENT -> append(" current-node field-color-current")
+            CaseTreeNode.FRM_FIELDCOLOR_VISITED -> append(" field-color-visited")
+            CaseTreeNode.FRM_FIELDCOLOR_SKIPPED -> append(" field-color-skipped")
+            CaseTreeNode.FRM_FIELDCOLOR_NEVERVISITED -> append(" field-color-nevervisited")
+            CaseTreeNode.FRM_FIELDCOLOR_PROTECTED -> append(" field-color-protected")
+            CaseTreeNode.FRM_FIELDCOLOR_PARENT -> append(" field-color-parent")
+        }
     }
 }

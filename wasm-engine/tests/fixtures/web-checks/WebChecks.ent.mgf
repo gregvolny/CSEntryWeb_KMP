@@ -1,0 +1,3 @@
+{ the messages that the logic shows by number }
+100 Hello, %s
+101 The count cannot be over %d.

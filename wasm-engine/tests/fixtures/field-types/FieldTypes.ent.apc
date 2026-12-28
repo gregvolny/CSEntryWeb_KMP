@@ -1,0 +1,29 @@
+// Field Types: an application of the web application's tests, with one field of each kind that a form
+// can have (the capture types of CSPro), so that a test can answer each of them as a user does.
+//
+// The engine runs the compiled application (FieldTypes.pen). After a change here, compile it again with
+// the CSEntry of the same CSPro version (scripts/compile-pen.ps1).
+PROC GLOBAL
+
+PROC FIELD_TYPES_FF
+
+PROC FT_NUMBER
+
+    // a check of the application, on top of the range of the value set
+    if FT_NUMBER = 13 then
+        errmsg(100, FT_NUMBER);
+        reenter;
+    endif;
+
+PROC FT_DOUBLE
+preproc
+
+    // a protected field: logic gives it its value
+    FT_DOUBLE = FT_NUMBER * 2;
+
+PROC FT_RADIO
+
+    // a skip: the case tree leaves a field that was skipped out, unless the user asks for these fields
+    if FT_RADIO = 9 then
+        skip to FT_DROP_DOWN;
+    endif;

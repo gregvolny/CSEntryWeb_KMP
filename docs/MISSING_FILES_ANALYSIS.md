@@ -1,276 +1,116 @@
-# CSEntry Web KMP - Missing Files Analysis and Progress
+# What is missing, and what is there without being used
 
-## Date: December 13, 2025
+This document is for someone who looks for a file or a feature and does not find it, or who finds a file
+and wonders whether anything uses it. It has four parts:
 
-## Problem Identification
-User insight: "The problem is not Kotlin compiler cache, but missing files"
+1. [files that the update to CSPro 8.1.6 removed](#files-that-the-update-removed), and what does their work now;
+2. [Kotlin files that are compiled and not used](#kotlin-files-that-are-compiled-and-not-used);
+3. [folders and files that are superseded](#folders-and-files-that-are-superseded) and still in the repository;
+4. [features of CSEntry for Android that the web version does not have](#features-that-the-web-version-does-not-have).
 
-Analysis of Android CSEntryDroid project revealed extensive missing utility infrastructure.
+## Files that the update removed
 
-## Files Created (NEW - Dec 13)
+The update removed 89 files: 27 Kotlin files and 62 static files of the site. All of them were copies in
+Kotlin or JavaScript of work that the engine or the page host now does once.
 
-### 1. Util.kt (commonMain)
-**Path**: `src/commonMain/kotlin/gov/census/cspro/util/Util.kt`
-**Purpose**: File path manipulation utilities
-**Functions**:
-- `combinePath(p1, p2)` - Combines path segments
-- `removeFilename(file)` - Strips filename leaving directory
-- `removeDirectory(path)` - Strips directory leaving filename
-- `stringIsNullOrEmpty(t)` - String validation
-- `stringIsNullOrEmptyTrim(t)` - String validation with trim
-- `padLeft(stringWidth, padChar, inputString)` - String padding
+| Removed | Files | What does the work now |
+|---|---|---|
+| `dialogs/` (`CSProDialogManager`, `NativeDialogFunctions`, `WasmDialogBridge`) and `engine/functions/` (ten classes such as `GPSFunction`, `LoginDialogFunction`, `MapFunctions`) | 13 | The engine's own HTML dialogs, and the services of the page host (`public/wasm/csentry-host.js`). [ENGINE_HOST_API.md](ENGINE_HOST_API.md) lists the services. |
+| `engine/ActionInvoker.kt`, `CSProJavaScriptInterface.kt`, `EngineFunctionDispatcher.kt`, `QuestionTextJsBridge.kt`, `events/WasmEventBridge.kt` | 5 | The engine's Action Invoker (`wasm-engine/port/src/WasmActionInvoker.cpp`). The page host carries the messages between the engine and its pages. |
+| `engine/Messenger.kt` | 1 | Nothing. It was Android's queue of messages between two threads; the web engine has one thread. |
+| `platform/CSProEngineModule.kt`, `CSProModuleFactory.kt`, `CSProWasmModule.kt` | 3 | `platform/CSEntryRuntime.kt`: one file declares what Kotlin uses of the page (`window.CSEntry`). |
+| `storage/OpfsService.kt`, `storage/WasmFsBridge.kt`, `util/FileUtils.kt` | 3 | `public/wasm/csentry-storage.js` copies the engine's files to and from the browser's storage. `storage/EngineFiles.kt` reads and writes the engine's files from Kotlin. |
+| `ui/AddApplicationActivity.kt` | 1 | The "Add Application" dialog of `ui/ApplicationsListActivity.kt`. |
+| `ui/CSEntryApp.kt` | 1 | `Main.kt` and `ui/ActivityRouter.kt`. |
+| `public/dialogs/` | 56 | The engine carries CSPro's dialogs in `csentryKMP.data` (`/Assets/html/dialogs/`), taken from the engine's source when it is built. The service worker serves them to frames. |
+| `public/questionnaire-view/`, `public/action-invoker.js` | 5 | The same: the engine's own pages and scripts, from `/Assets/html/`. |
+| `public/offline.html` | 1 | The service worker (`public/sw.js`) keeps the files of the site, so the page itself opens without a network. |
 
-### 2. FileInfo.kt (commonMain)
-**Path**: `src/commonMain/kotlin/gov/census/cspro/util/FileInfo.kt`
-**Purpose**: File metadata wrapper (Android's Parcelable equivalent minus Android-specific code)
-**Properties**:
-- `name: String` - Filename
-- `isDirectory: Boolean` - Directory flag
-- `size: Long` - File size in bytes
-- `lastModified: Long` - Timestamp in milliseconds
-**Methods**:
-- `find(filename, infos)` - Find file by name in collection
+Their last versions are in the history of the repository, before the commit of the update.
 
-### 3. CNPifFile.kt (commonMain)
-**Path**: `src/commonMain/kotlin/gov/census/cspro/bridge/CNPifFile.kt`
-**Purpose**: CSPro .pff (Program Information File) parser
-**Properties**:
-- `isValid: Boolean` - PFF file valid flag
-- `description: String` - Application description
-- `entryAppType: Boolean` - Entry application type flag
-- `showInApplicationListing: ShowInApplicationListing` - Visibility enum
-- `inputFilename: String` - Data file path
-- `appFilename: String` - Application file path
-- `externalFilenames: Array<String>` - External resources
-- `userFilenames: Array<String>` - User files
-- `writeFilename: String` - Write file path
-- `onExitFilename: String` - On-exit PFF path
-- `pffDirectory: String` - PFF directory path
-**Methods**:
-- `shouldShowInApplicationListing(showHiddenApplications)` - Visibility logic
-**Pattern**: Uses expect/actual with `CNPifFileLoader` for platform-specific loading
+## Kotlin files that are compiled and not used
 
-### 4. CNPifFileWasm.kt (wasmJsMain)
-**Path**: `src/wasmJsMain/kotlin/gov/census/cspro/bridge/CNPifFileWasm.kt`
-**Purpose**: WASM-specific CNPifFile implementation
-**Implementation**: `actual object CNPifFileLoader`
-**Status**: Currently returns mock data; TODO: Connect to C++ WASM module
+`src/` has 85 Kotlin files outside the tests. The application reaches 26 of them from `Main.kt`. The other
+59 files (17,247 lines) are from the earlier port. They compile, nothing calls them, and the production
+bundle leaves their code out. They are in the repository because removing them is a decision for its
+owner.
 
-### 5. CaseInfo.kt (commonMain)
-**Path**: `src/commonMain/kotlin/gov/census/cspro/data/CaseInfo.kt`
-**Purpose**: Case metadata for case listing (Android's CaseSummary equivalent)
-**Data Class**:
-```kotlin
-data class CaseInfo(
-    val id: String,
-    val label: String,
-    val isComplete: Boolean,
-    val isPartial: Boolean,
-    val lastModified: Long,
-    val positionInRepository: Double
-)
-```
-**Enum**:
-```kotlin
-enum class CaseStatus { NotStarted, Partial, Complete }
-```
+| Folder | Files | Lines | What it was for | What does the work now |
+|---|---|---|---|---|
+| `smartsync/` (common and wasmJs) | 16 | 3,511 | Synchronization, FTP, Bluetooth, installing applications, written in Kotlin | The engine synchronizes by itself over HTTP. FTP and Bluetooth are not possible in a page. Installing from a server is not written. |
+| `platform/` (all but `CSEntryRuntime.kt`) | 7 | 4,042 | Services of the device in Kotlin: sharing files, USB storage, settings, system settings | The page host. The engine keeps its settings itself. |
+| `ui/widgets/` | 7 | 2,311 | One class for each kind of field | `ui/FieldInputs.kt` |
+| `maps/` | 4 | 1,952 | A map and its snapshot in Kotlin | The engine's own map page, shown by the host |
+| `media/` | 2 | 1,497 | Recording sound, capturing a signature | The host's `audio.*` services; the engine's signature dialog |
+| `export/` | 3 | 1,253 | Exporting data, also to Excel, written in Kotlin | Nothing. The engine runs these tools from a PFF: comparing, concatenating, indexing, packing, reformatting, sorting and viewing data. Exporting is not one of them. |
+| `pwa/PWAManager.kt` | 1 | 1,047 | Installing the site as an application | `public/manifest.json` and `public/sw.js` |
+| `engine/` (`IEngineInterface`, `IEngineMessageListener`, `ParadataDriver`, `UserbarHandler`, `functions/EngineFunction`, `EngineDataClasses`) | 6 | 628 | The interface of the Android engine, in Kotlin | `engine/CSProEngineService.kt` |
+| `location/` | 2 | 388 | Reading the position | The host's `gps.*` services |
+| `util/` (`CSEntryDirectory`, `CredentialStore`, `FileInfo`, `CSEntryDirectoryWasm`, `CredentialStoreWasm`, `Logger`) | 6 | 294 | Folders, saved logins, a logger | `storage/EngineFiles.kt`, `host.credentials`, the browser's console |
+| `camera/` | 2 | 273 | Scanning a barcode | The host's `ui.barcodeRead` |
+| `data/ActionInvokerResult.kt`, `data/CaseInfo.kt` | 2 | 39 | A case of the list and the result of an action, as the earlier port described them | `CaseSummary` in `data/DataModels.kt`. The engine answers the Action Invoker itself. |
+| `exception/PathException.kt` | 1 | 12 | An exception of Android | The engine's error, as a Kotlin exception |
 
-### 6. PathException.kt (commonMain)
-**Path**: `src/commonMain/kotlin/gov/census/cspro/exception/PathException.kt`
-**Purpose**: Exception for path-related errors
-**Constructors**:
-- `PathException()`
-- `PathException(message)`
-- `PathException(message, cause)`
-- `PathException(cause)`
+Unit tests are left for classes of these files: `GpsReadingTest`, `MapDataTest`, and one test of `CaseSummaryTest`.
 
-### 7. FileUtils.kt (wasmJsMain)
-**Path**: `src/wasmJsMain/kotlin/gov/census/cspro/util/FileUtils.kt`
-**Purpose**: WASM-specific file system utilities
-**Object**: `FileUtils`
-**Methods**:
-- `suspend fun getApplicationsInDirectory(searchDir)` - Discover .pff files
-- `fun fileExists(path)` - Check file existence
-- `fun getFileInfo(path)` - Get file metadata
-- `fun listFiles(directory)` - List directory contents
-**Status**: Currently returns mock data; TODO: Implement File System Access API or Emscripten FS
+How the list was made: starting at `Main.kt`, every Kotlin file that a reached file names (a class, a
+function, a property) is reached too. The production bundle agrees with the result. Of 163 texts that only
+the 59 files have, the production bundle holds none.
 
-**Object**: `ApplicationLoader`
-**Methods**:
-- `suspend fun loadApplications(searchDir)` - Load and parse all .pff files in directory
-**Data Class**:
-```kotlin
-data class ApplicationInfo(
-    val filename: String,
-    val description: String,
-    val isEntryApp: Boolean,
-    val lastModified: Long
-)
-```
+## Folders and files that are superseded
 
-## Current Error Status
+These are tracked by Git and no build, test or page of the current version reads them.
 
-### Before Missing Files Fix
-- **Total errors**: 233
-- **Breakdown**: 52 (new Activity/Fragment files) + 181 (old engine files)
+| Path | What it is | Superseded by |
+|---|---|---|
+| `cspro-dev/` (6,964 files) | A copy of the CSPro 8.0.1 sources | The engine's source is checked out when it is built: `wasm-engine/scripts/fetch-engine.mjs`. |
+| `wasm-engine/src/` (2,991 files) | The engine sources that the earlier build compiled | The same checkout, and `wasm-engine/port/` for the code of the web port. |
+| `wasm-engine/CMakeLists-old.txt`, `CMakeLists-local.txt`, `CMakeLists-external.txt`, `setup-sources.ps1`, `build-wasm.ps1` | The earlier build of the engine. `CMakeLists-old.txt` is the build file that the update replaced. | `wasm-engine/CMakeLists.txt` and `wasm-engine/scripts/build-engine.mjs` |
+| `public/sqlite3/` (10 files), `public/sqlite-settings-store.js` | A copy of SQLite for the page, which kept settings in it | The engine's own SQLite. `index.html` does not load these files, but `assembleSite` copies them to the site with the rest of `public/`. |
+| `Backup/` (29 files) | Earlier bundles, scripts and logs | Nothing: they are a backup. |
+| In `package.json`: `@sqlite.org/sqlite-wasm`, `copy-webpack-plugin`, `webpack`, `webpack-cli` | Dependencies of the earlier build | The Kotlin plugin installs its own webpack. Nothing imports the SQLite package. |
 
-### After Creating Missing Files
-- **Total errors**: 244
-- **Console errors**: 152
-- **Other errors**: 92
+Generated files are tracked too, about 23,200 of them: `node_modules/`, `build/`, `.gradle/`, `.kotlin/`,
+`wasm-engine/build/` and several logs. The update adds a `.gitignore` that names them, but Git goes on
+tracking the files that it tracked before, so an `npm install` or a build shows many of them as changed.
+`git rm -r --cached <folder>` stops that. Git then deletes these files from every working folder that gets
+the commit; `npm install` and the builds make them again.
 
-### Error Analysis
-1. **Console Reference Errors (152)**:
-   - Files contain `window.console` but compiler reports bare `console`
-   - Likely cause: Kotlin compiler reading stale cached versions
-   - Affected files: Main.kt, Messenger.kt, WasmEngineInterface.kt, others
+Some paths under `cspro-dev/cspro/WASM/build/` have 185 characters. On Windows, Git cannot write them in a
+folder whose own path is long: see "Getting started" in the [README](../README.md).
 
-2. **Type Mismatch Errors (~38)**:
-   - JsAny casting issues in WasmEngineInterface.kt
-   - Return type mismatches (Any? vs Int/Boolean/String)
+## Features that the web version does not have
 
-3. **Import/Reference Errors (~54)**:
-   - Missing imports or unresolved dependencies
+### A page cannot do it
 
-## Still Missing (From Android Analysis)
+| Feature of CSEntry for Android | Why |
+|---|---|
+| Synchronization and installation over Bluetooth | A page has no Bluetooth connection between two devices. |
+| FTP servers; sockets from logic (the `Socket` actions) | A page has no sockets. |
+| Recording sound or collecting positions while the application is closed | A page works only while it is open. |
+| Drawing or walking a polygon on the device's map (`geometry.tracePolygon`, `geometry.walkPolygon`) | It needs the map of the device. |
+| A shortcut on the home screen, starting another program (`system.createShortcut`, `system.execApp`) | Not available to a page. |
+| Receiving a file that another program shares | Not available to a page in the way Android does it. |
+| Another program calling the Action Invoker (`ActionInvokerActivity`) | No other program can call into a page. |
+| The paths of the device's media folders (`device.getMediaFilePaths`) | A page has no such folders. |
 
-### High Priority - Core Infrastructure
-1. **EngineInterface Extensions**
-   - Numerous native method declarations (~100+ JNI methods)
-   - Case management (insertCase, modifyCase, deleteCase)
-   - Field navigation (NextField, PrevField, GoToField)
-   - Application lifecycle (InitApplication, Start, Stop)
-   
-2. **Messenger Thread System**
-   - Android uses dedicated messenger thread
-   - Message queue for engine ↔ UI communication
-   - Activity lifecycle callbacks
+### The engine's source does not offer it in a browser
 
-3. **UserbarHandler**
-   - Android app has custom userbar functionality
-   - Manages toolbar buttons and actions
+The actions of `R` (10), of relational databases (`Rdbms`, 12) and four of the five actions of `Wasm` exist
+and answer that they are not available. `Wasm.isAvailable` answers false.
 
-4. **ParadataDriver**
-   - Paradata collection and caching
-   - Event logging
+### It is not written yet
 
-### Medium Priority - UI Support
-5. **CSStyle**
-   - Android styling system
-   - OnCSStyleChangedListener
+| Feature | What exists |
+|---|---|
+| Installing an application from a server, and "Update Installed Applications" | The engine has `DeploymentPackageDownloader` with 6 functions. No screen calls them. |
+| Opening an application by a link | The engine has `createPffFromDeepLink`. The page does not read the address it was opened with. |
+| The cases of the list on a map | The engine gives the mapping options of an application. The list of cases does not use them. |
+| The choice among color styles ("Style Options") | The colors are CSS variables in `public/styles.css`. |
+| Eight functions of `CSProEngineService` that no screen calls | `evalLogic`, `invokeLogicFunction`, `processAction`, `getAllNotes`, `deleteNote`, `goToNoteField`, `endLevelOcc`, `setFieldValueAndAdvance`. The functions of the engine under them are tested; the eight Kotlin functions themselves are run by no test. |
 
-6. **CrashReporter**
-   - Exception handling and logging
+### It depends on the source that the engine is built from
 
-7. **CredentialStore**
-   - Credential management
-   - SharedPreferences equivalent
-
-8. **CSEntryDirectory**
-   - Application directory management
-
-### Low Priority - Advanced Features
-9. **Map Components**
-   - MapFragment, MapData, MapEvent
-   - BaseMapSelection
-   - CoordinateConverter
-
-10. **GPS Functions**
-    - Location utilities
-    - GPS function integration
-
-11. **Bluetooth/Network**
-    - AndroidBluetoothAdapter
-    - AndroidFtpConnection
-    - AndroidHttpConnection
-
-12. **Action Invoker**
-    - JavaScript action execution
-    - ActionInvokerPortableRunner
-
-## Next Steps
-
-### Immediate (Priority 1)
-1. **Fix Console Errors**:
-   - Force recompile with `--no-daemon`
-   - Verify imports in all files
-   - Check for missing `import kotlinx.browser.window`
-
-2. **Fix WasmEngineInterface Type Errors**:
-   - Update JsAny casting methods
-   - Fix return type mismatches
-   - Add proper type conversions
-
-### Short Term (Priority 2)
-3. **Port Core Engine Methods**:
-   - Extend WasmEngineInterface with Android EngineInterface methods
-   - Implement case management methods (add, modify, delete)
-   - Implement field navigation methods
-
-4. **Implement Messenger Pattern**:
-   - Create proper message queue
-   - Add coroutine-based message processing
-   - Implement lifecycle callbacks
-
-### Medium Term (Priority 3)
-5. **Connect CNPifFile to C++ WASM**:
-   - Replace mock implementation
-   - Add Emscripten bindings for PFF parsing
-   - Test with real .pff files
-
-6. **Implement File System Access**:
-   - Replace FileUtils mock implementation
-   - Use File System Access API or Emscripten FS
-   - Add directory browsing capability
-
-7. **Port Remaining Utilities**:
-   - CSStyle
-   - CredentialStore
-   - CSEntryDirectory
-
-### Long Term (Priority 4)
-8. **Advanced Features**:
-   - Map components (if needed)
-   - GPS integration
-   - Network/Bluetooth (lower priority for web)
-
-## Architecture Notes
-
-### expect/actual Pattern
-Used for platform-specific implementations:
-- `CNPifFileLoader` - PFF parsing (C++ on WASM)
-- File system operations (will add expect/actual)
-- Platform services (already exists)
-
-### Mock Data Strategy
-Temporary mock implementations allow:
-- Compilation without full C++ integration
-- UI development and testing
-- Incremental integration with C++ engine
-
-### Build Output
-- Module: `csentry-web`
-- Output: `build/dist/wasmJs/productionExecutable/`
-- Public copy: `public/wasm-ui/`
-- Entry point: `public/index.html`
-
-## Success Metrics
-
-### Current
-- ✅ Missing utility files identified
-- ✅ 7 new utility files created
-- ✅ expect/actual pattern implemented for CNPifFile
-- ✅ Reduced errors from 233 → 244 (but need to fix console cache issue)
-
-### Target
-- ⏳ Zero compilation errors
-- ⏳ All Activity/Fragment files compile
-- ⏳ Successful `wasmJsBrowserDevelopmentWebpack` build
-- ⏳ csentry-web.js generated
-- ⏳ Application runs in browser
-
-## Notes
-- Android project has 850+ lines in EngineInterface.java alone
-- JNI bridge has 100+ native method declarations
-- Web version needs equivalent WebAssembly bindings
-- Current focus: Get basic compilation working, then incrementally add features
+The engine that this repository ships is built from the CSPro-DS fork. An engine built from the public CSPro
+source has fewer actions (85 in place of 208) and no encrypted data files.
+[`wasm-engine/README.md`](../wasm-engine/README.md) has the list.

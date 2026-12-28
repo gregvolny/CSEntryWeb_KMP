@@ -1,306 +1,187 @@
-/**
- * Development server for CSEntry Web (Kotlin/Wasm)
- * Serves the Kotlin/Wasm application with proper MIME types and CORS headers
- */
+// Development server for CSEntry Web.
+//
+// CSEntry Web is a static site: the files of public/ with the Kotlin/Wasm bundle (csentry-web.js and
+// csentry-web.wasm) next to index.html. Any static file server can serve it, from https or from localhost
+// (the pages that the CSPro engine shows need a service worker). This server does that for development,
+// straight from the working tree:
+//
+//   npm start                    public/ and the Kotlin/Wasm bundle (the development build when there is
+//                                one, the production build otherwise), on http://localhost:3002
+//   node server.js --site        build/site, the assembled site, exactly as it would be deployed
+//   PORT=8080 npm start          on another port
+//
+// It adds two things that the application does not need:
+//
+//   /api/log, /api/logs          keeps what the page writes to its console in logs/, when the page is
+//                                opened with ?serverlog (public/csentry-logger.js, public/logs.html)
+//   /api/relay?url=<address>     passes a request on to a server that does not allow requests from web
+//                                pages (CORS), for the servers named in CSENTRY_RELAY_ALLOW; the page uses
+//                                it when public/csentry-config.js sets host.httpProxy to 'api/relay'
+//
+// No header is set for cross-origin isolation: the engine runs on one thread and needs none, and such
+// headers would keep the engine's map pages from loading their tiles.
 
 import express from 'express';
-import cors from 'cors';
-import { fileURLToPath } from 'url';
-import { dirname, join } from 'path';
 import fs from 'fs';
+import { dirname, join } from 'path';
+import { Readable } from 'stream';
+import { fileURLToPath } from 'url';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = dirname(__filename);
-
-const app = express();
+const root = dirname(fileURLToPath(import.meta.url));
 const PORT = process.env.PORT || 3002;
 
-// Enable CORS
-app.use(cors());
+const app = express();
 
-// Parse JSON bodies for logging endpoint
-app.use(express.json());
 
-// Create logs directory if it doesn't exist
-const logsDir = join(__dirname, 'logs');
-if (!fs.existsSync(logsDir)) {
+// ---------------------------------------------------------------------------------------------------
+// the log of the page (development aid)
+// ---------------------------------------------------------------------------------------------------
+
+const logsDir = join(root, 'logs');
+const logFile = () => join(logsDir, `csentry-${new Date().toISOString().split('T')[0]}.log`);
+
+const logLine = entry => JSON.stringify({
+    timestamp: entry.timestamp || new Date().toISOString(),
+    level: entry.level || 'INFO',
+    message: entry.message || '',
+    data: entry.data ?? null,
+}) + '\n';
+
+function appendLog(text) {
     fs.mkdirSync(logsDir, { recursive: true });
-}
-
-// Get current log file path (new file per day)
-function getLogFilePath() {
-    const date = new Date().toISOString().split('T')[0];
-    return join(logsDir, `csentry-${date}.log`);
-}
-
-// Server-side logging endpoint
-app.post('/api/log', (req, res) => {
-    const { level, message, timestamp, data } = req.body;
-    const logEntry = {
-        timestamp: timestamp || new Date().toISOString(),
-        level: level || 'INFO',
-        message: message || '',
-        data: data || null
-    };
-    
-    const logLine = JSON.stringify(logEntry) + '\n';
-    
-    // Write to log file
-    fs.appendFile(getLogFilePath(), logLine, (err) => {
-        if (err) {
-            console.error('[Server] Failed to write log:', err);
-        }
+    fs.appendFile(logFile(), text, error => {
+        if (error) console.error('[server] The log could not be written:', error.message);
     });
-    
-    // Also log to console with color coding
-    const colors = {
-        'ERROR': '\x1b[31m',   // Red
-        'WARN': '\x1b[33m',    // Yellow
-        'INFO': '\x1b[36m',    // Cyan
-        'DEBUG': '\x1b[90m',   // Gray
-    };
-    const reset = '\x1b[0m';
-    const color = colors[logEntry.level] || '';
-    console.log(`${color}[${logEntry.level}]${reset} ${logEntry.message}`);
-    
+}
+
+app.post('/api/log', express.json({ limit: '1mb' }), (req, res) => {
+    appendLog(logLine(req.body ?? {}));
     res.json({ ok: true });
 });
 
-// Batch logging endpoint
-app.post('/api/log/batch', (req, res) => {
-    const { logs } = req.body;
-    if (!Array.isArray(logs)) {
-        return res.status(400).json({ error: 'logs must be an array' });
-    }
-    
-    const logLines = logs.map(log => JSON.stringify({
-        timestamp: log.timestamp || new Date().toISOString(),
-        level: log.level || 'INFO',
-        message: log.message || '',
-        data: log.data || null
-    })).join('\n') + '\n';
-    
-    fs.appendFile(getLogFilePath(), logLines, (err) => {
-        if (err) {
-            console.error('[Server] Failed to write batch logs:', err);
-        }
-    });
-    
+app.post('/api/log/batch', express.json({ limit: '5mb' }), (req, res) => {
+    const logs = req.body?.logs;
+    if (!Array.isArray(logs)) return res.status(400).json({ error: 'logs must be an array' });
+
+    appendLog(logs.map(logLine).join(''));
     res.json({ ok: true, count: logs.length });
 });
 
-// View logs endpoint
 app.get('/api/logs', (req, res) => {
-    const logFile = getLogFilePath();
-    if (!fs.existsSync(logFile)) {
-        return res.json({ logs: [], message: 'No logs for today' });
-    }
-    
-    const content = fs.readFileSync(logFile, 'utf8');
-    const logs = content.trim().split('\n').filter(line => line).map(line => {
+    if (!fs.existsSync(logFile())) return res.json({ logs: [], count: 0, message: 'No logs for today' });
+
+    const logs = fs.readFileSync(logFile(), 'utf8').split('\n').filter(Boolean).map(line => {
         try {
             return JSON.parse(line);
         } catch {
             return { raw: line };
         }
     });
-    
-    // Optional filtering by level
-    const level = req.query.level;
-    const filteredLogs = level 
-        ? logs.filter(log => log.level === level.toUpperCase())
-        : logs;
-    
-    res.json({ logs: filteredLogs, count: filteredLogs.length });
+
+    const level = typeof req.query.level === 'string' ? req.query.level.toUpperCase() : null;
+    const wanted = level ? logs.filter(log => log.level === level) : logs;
+
+    res.json({ logs: wanted, count: wanted.length });
 });
 
-// Clear logs endpoint
 app.delete('/api/logs', (req, res) => {
-    const logFile = getLogFilePath();
-    if (fs.existsSync(logFile)) {
-        fs.unlinkSync(logFile);
-    }
+    if (fs.existsSync(logFile())) fs.unlinkSync(logFile());
     res.json({ ok: true, message: 'Logs cleared' });
 });
 
-// Set proper MIME types for WASM and JS files
-app.use((req, res, next) => {
-    if (req.url.endsWith('.wasm')) {
-        res.type('application/wasm');
-    } else if (req.url.endsWith('.mjs')) {
-        res.type('application/javascript');
-    } else if (req.url.endsWith('.js')) {
-        res.type('application/javascript');
-    } else if (req.url.endsWith('.data')) {
-        res.type('application/octet-stream');
-    }
-    
-    // Required headers for SharedArrayBuffer (if needed)
-    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
-    res.setHeader('Cross-Origin-Embedder-Policy', 'require-corp');
-    
-    // Allow resources to be loaded from srcdoc iframes and cross-origin contexts
-    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
 
-    // Development convenience: avoid stale JS/WASM being cached.
-    // This server is primarily used for local iteration and debugging.
-    res.setHeader('Cache-Control', 'no-store');
-    
+// ---------------------------------------------------------------------------------------------------
+// the relay to servers that do not allow requests from web pages
+// ---------------------------------------------------------------------------------------------------
+
+// The origins that requests are passed on to: CSENTRY_RELAY_ALLOW=https://csweb.example.org,https://other.example
+// Nothing is passed on when it names none, so that the relay cannot be used to reach other servers.
+const relayAllowed = new Set((process.env.CSENTRY_RELAY_ALLOW ?? '').split(',').map(entry => {
+    try {
+        return new URL(entry.trim()).origin;
+    } catch {
+        return null;
+    }
+}).filter(Boolean));
+
+// headers that belong to one connection, not to the request or the answer that is passed on
+const notPassedOn = new Set(['host', 'connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailer',
+    'transfer-encoding', 'upgrade', 'content-length', 'content-encoding', 'origin', 'referer', 'cookie', 'set-cookie']);
+
+app.all('/api/relay', express.raw({ type: () => true, limit: '200mb' }), async (req, res) => {
+    let target;
+    try {
+        target = new URL(String(req.query.url ?? ''));
+    } catch {
+        return res.status(400).type('text/plain').send('The relay needs the address to ask as ?url=');
+    }
+
+    if (!relayAllowed.has(target.origin)) {
+        return res.status(403).type('text/plain').send(`The relay does not pass requests on to ${target.origin}. ` +
+            'Name the servers that it may ask in CSENTRY_RELAY_ALLOW.');
+    }
+
+    const headers = {};
+    for (const [name, value] of Object.entries(req.headers)) {
+        if (!notPassedOn.has(name) && !name.startsWith('sec-') && typeof value === 'string') headers[name] = value;
+    }
+
+    try {
+        const hasBody = req.method !== 'GET' && req.method !== 'HEAD' && Buffer.isBuffer(req.body) && req.body.length > 0;
+        const answer = await fetch(target, { method: req.method, headers, body: hasBody ? req.body : undefined, redirect: 'manual' });
+
+        res.status(answer.status);
+        answer.headers.forEach((value, name) => {
+            if (!notPassedOn.has(name)) res.setHeader(name, value);
+        });
+
+        if (answer.body) Readable.fromWeb(answer.body).pipe(res);
+        else res.end();
+    } catch (error) {
+        res.status(502).type('text/plain').send(`The relay could not reach ${target.origin}: ${error.message}`);
+    }
+});
+
+
+// ---------------------------------------------------------------------------------------------------
+// the site
+// ---------------------------------------------------------------------------------------------------
+
+// a file that changed is not served from the browser's cache; the service worker keeps its own copy
+app.use((req, res, next) => {
+    res.setHeader('Cache-Control', 'no-cache');
     next();
 });
 
-// Serve static files from public directory (if exists)
-app.use(express.static(join(__dirname, 'public')));
+const folders = [];
 
-// Compatibility routes for native CSPro HTML assets.
-// Native viewer pages expect these at the site root.
-app.use('/external', express.static(join(__dirname, 'public/dialogs/external')));
-app.use('/css', express.static(join(__dirname, 'public/dialogs/css')));
+if (process.argv.includes('--site')) {
+    folders.push(join(root, 'build/site'));
+} else {
+    folders.push(join(root, 'public'));
 
-// Serve SQLite WASM explicitly (official sqlite-wasm from sqlite.org)
-app.use('/sqlite3', express.static(join(__dirname, 'public/sqlite3')));
+    // the Kotlin/Wasm bundle: the development build when there is one, the production build otherwise
+    const bundles = [
+        join(root, 'build/kotlin-webpack/wasmJs/developmentExecutable'),
+        join(root, 'build/dist/wasmJs/productionExecutable'),
+    ];
+    const bundle = bundles.find(folder => fs.existsSync(join(folder, 'csentry-web.js')));
 
-// Serve CSEntry KMP WASM engine files from public/wasm but make them available at root
-// to satisfy direct imports or webpack resolutions
-app.use('/csentryKMP.js', express.static(join(__dirname, 'public/wasm/csentryKMP.js')));
-app.use('/csentryKMP.wasm', express.static(join(__dirname, 'public/wasm/csentryKMP.wasm')));
-app.use('/csentryKMP.data', express.static(join(__dirname, 'public/wasm/csentryKMP.data')));
-
-// Serve Kotlin/Wasm webpack build output (main application files)
-// Try development build first, then production
-const devWebpackOutput = join(__dirname, 'build/kotlin-webpack/wasmJs/developmentExecutable');
-const prodWebpackOutput = join(__dirname, 'build/kotlin-webpack/wasmJs/productionExecutable');
-const webpackOutput = fs.existsSync(devWebpackOutput) ? devWebpackOutput : prodWebpackOutput;
-console.log(`Using webpack output from: ${webpackOutput}`);
-app.use(express.static(webpackOutput));
-
-// When the Kotlin/Wasm UI is loaded from /wasm-ui/, some runtime fetches may resolve
-// companion assets (e.g. csentry-web.wasm) relative to the current page URL.
-// Serve the same build output under /wasm-ui to avoid 404s.
-app.use('/wasm-ui', express.static(webpackOutput));
-
-// Serve direct compilation output (where .wasm files live for Kotlin/Wasm)
-const compileSyncOutput = join(__dirname, 'build/compileSync/wasmJs/main/developmentExecutable/kotlin');
-if (fs.existsSync(compileSyncOutput)) {
-    console.log(`Serving compilation output from: ${compileSyncOutput}`);
-    app.use(express.static(compileSyncOutput));
-
-    // Same rationale as above: allow /wasm-ui/csentry-web.wasm to resolve.
-    app.use('/wasm-ui', express.static(compileSyncOutput));
+    if (bundle) folders.push(bundle);
+    else console.warn('The Kotlin/Wasm bundle has not been built: run "npm run build:dev" first.');
 }
 
-
-// ============================================================
-// CSEntry KMP WASM Engine (Full Android C++ Engine)
-// ============================================================
-// Serve csentryKMP.js, csentryKMP.wasm, csentryKMP.data from public/wasm
-const csentryKmpPath = join(__dirname, 'public/wasm');
-
-// Serve at /wasm/ path
-app.use('/wasm', express.static(csentryKmpPath));
-
-// Also serve at root for direct imports
-app.get('/csentryKMP.js', (req, res) => {
-    const filePath = join(csentryKmpPath, 'csentryKMP.js');
-    if (fs.existsSync(filePath)) {
-        res.sendFile(filePath);
-    } else {
-        res.status(404).send('csentryKMP.js not found. Run: .\\wasm-engine\\build-wasm.ps1');
+for (const folder of folders) {
+    if (!fs.existsSync(folder)) {
+        console.error(`${folder} does not exist.` + (process.argv.includes('--site') ? ' Run "npm run build" first.' : ''));
+        process.exit(1);
     }
-});
-app.get('/csentryKMP.wasm', (req, res) => {
-    const filePath = join(csentryKmpPath, 'csentryKMP.wasm');
-    if (fs.existsSync(filePath)) {
-        res.sendFile(filePath);
-    } else {
-        res.status(404).send('csentryKMP.wasm not found. Run: .\\wasm-engine\\build-wasm.ps1');
-    }
-});
-app.get('/csentryKMP.data', (req, res) => {
-    const filePath = join(csentryKmpPath, 'csentryKMP.data');
-    if (fs.existsSync(filePath)) {
-        res.sendFile(filePath);
-    } else {
-        res.status(404).send('csentryKMP.data not found (optional assets file)');
-    }
-});
 
-// Legacy CSPro.js routes (fallback to CSEntryWeb folder if needed)
-const csproWasmPath = join(__dirname, '..', 'CSEntryWeb');
-app.get('/CSPro.js', (req, res) => {
-    res.sendFile(join(csproWasmPath, 'CSPro.js'));
-});
-app.get('/CSPro.wasm', (req, res) => {
-    res.sendFile(join(csproWasmPath, 'CSPro.wasm'));
-});
-app.get('/CSPro.data', (req, res) => {
-    res.sendFile(join(csproWasmPath, 'CSPro.data'));
-});
+    app.use(express.static(folder));
+}
 
-// Integration verification endpoint
-app.get('/api/verify-integration', (req, res) => {
-    const checks = {
-        timestamp: new Date().toISOString(),
-        // CSEntry KMP WASM Engine (primary)
-        csentryKmpJsExists: fs.existsSync(join(csentryKmpPath, 'csentryKMP.js')),
-        csentryKmpWasmExists: fs.existsSync(join(csentryKmpPath, 'csentryKMP.wasm')),
-        csentryKmpDataExists: fs.existsSync(join(csentryKmpPath, 'csentryKMP.data')),
-        csentryKmpJsSize: fs.existsSync(join(csentryKmpPath, 'csentryKMP.js')) 
-            ? fs.statSync(join(csentryKmpPath, 'csentryKMP.js')).size 
-            : 0,
-        csentryKmpWasmSize: fs.existsSync(join(csentryKmpPath, 'csentryKMP.wasm'))
-            ? fs.statSync(join(csentryKmpPath, 'csentryKMP.wasm')).size
-            : 0,
-        // Kotlin UI WASM
-        kotlinWasmExists: fs.existsSync(join(webpackOutput, 'csentry-web.wasm')),
-        kotlinJsExists: fs.existsSync(join(webpackOutput, 'csentry-web.js')),
-        kotlinWasmSize: fs.existsSync(join(webpackOutput, 'csentry-web.wasm'))
-            ? fs.statSync(join(webpackOutput, 'csentry-web.wasm')).size
-            : 0,
-        // Legacy CSPro (fallback)
-        legacyCsproJsExists: fs.existsSync(join(csproWasmPath, 'CSPro.js')),
-        legacyCsproWasmExists: fs.existsSync(join(csproWasmPath, 'CSPro.wasm'))
-    };
-    
-    checks.csentryKmpReady = checks.csentryKmpJsExists && checks.csentryKmpWasmExists;
-    checks.kotlinUiReady = checks.kotlinWasmExists && checks.kotlinJsExists;
-    checks.allReady = checks.csentryKmpReady && checks.kotlinUiReady;
-    
-    res.json(checks);
-});
-
-// Also serve from /wasm-ui path - includes both HTML and WASM files
-app.use('/wasm-ui', express.static(join(__dirname, 'public/wasm-ui')));
-app.use('/wasm-ui', express.static(webpackOutput));
-
-// Serve C++ WASM files
-app.use('/wasm', express.static(join(__dirname, 'build/js/packages/csentry-web/kotlin/wasm')));
-
-// Serve the main application from public/wasm-ui at root as well
-// This makes the app accessible at both http://localhost:3002/ and http://localhost:3002/wasm-ui/
-app.use(express.static(join(__dirname, 'public/wasm-ui')));
-
-// Fallback: serve index.html for the root route
-app.get('/', (req, res) => {
-    res.sendFile(join(__dirname, 'public/wasm-ui/index.html'));
-});
-
-// Start server
 app.listen(PORT, () => {
-    console.log(`
-╔════════════════════════════════════════════════════════════╗
-║                                                            ║
-║           CSEntry Web - Kotlin/Wasm Server                ║
-║                                                            ║
-╚════════════════════════════════════════════════════════════╝
-
-Server running at: http://localhost:${PORT}
-
-Endpoints:
-  - Main app:        http://localhost:${PORT}/
-  - Kotlin/Wasm:     http://localhost:${PORT}/wasm-ui/
-  - C++ WASM:        http://localhost:${PORT}/wasm/
-
-Press Ctrl+C to stop the server
-`);
+    console.log(`CSEntry Web: http://localhost:${PORT}`);
+    for (const folder of folders) console.log(`  serving ${folder}`);
+    if (relayAllowed.size > 0) console.log(`  relaying to ${[...relayAllowed].join(', ')}`);
 });

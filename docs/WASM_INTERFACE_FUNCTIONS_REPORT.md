@@ -1,335 +1,236 @@
-# CSPro WASM Interface Functions Report
+# The interface between the engine and the page
 
-## Overview
+CSEntry Web runs the CSPro engine as WebAssembly inside a web page. This report describes how the two talk to
+each other: which side calls which, how a call can wait, and where the code is. The two reference documents
+list every function:
 
-This document provides a comprehensive reference of all CSPro logic functions, Action Invoker methods, and UI interactions implemented in the WebAssembly (WASM) interface layer. The implementation bridges the C++ CSPro engine with the Kotlin/JS web frontend.
+- [ENGINE_API.md](ENGINE_API.md): the 115 functions that the page calls in the engine.
+- [ENGINE_HOST_API.md](ENGINE_HOST_API.md): the 70 services that the engine asks of the page.
 
-**Date:** January 14, 2026  
-**Files Covered:**
-- `wasm-engine/src/WASM/WasmApplicationInterface.cpp` - C++ WASM implementation
-- `src/wasmJsMain/kotlin/gov/census/cspro/engine/events/WasmEventBridge.kt` - Kotlin/JS event bridge
+It describes the engine that this project ships: CSPro 8.1.6 built with Emscripten 7.0.5 (December 2026).
 
----
-
-## Architecture
+## The parts
 
 ```
-┌─────────────────────────────────────────────────────────────────┐
-│                    CSPro Logic Functions                        │
-│            (errmsg, prompt, accept, show, etc.)                 │
-└─────────────────────────┬───────────────────────────────────────┘
-                          │
-┌─────────────────────────▼───────────────────────────────────────┐
-│              WasmApplicationInterface (C++)                     │
-│         BaseApplicationInterface implementation                 │
-│                                                                 │
-│  • Dialog functions (ShowModalDialog, ShowMessage, etc.)        │
-│  • System functions (ExecPff, ExecSystem)                       │
-│  • Progress dialogs (ShowProgressDialog, UpdateProgress)        │
-│  • File viewing (View, DisplayHtmlDialogFunctionDlg)            │
-└─────────────────────────┬───────────────────────────────────────┘
-                          │ JSPI (Emscripten Asyncify)
-┌─────────────────────────▼───────────────────────────────────────┐
-│               JavaScript Bridge Layer                           │
-│                                                                 │
-│  window.CSProDialogHandler:                                     │
-│    • showDialogAsync()                                          │
-│    • showHtmlDialogAsync()                                      │
-│    • showModalDialogAsync()                                     │
-│    • viewFileAsync()                                            │
-│                                                                 │
-│  window.CSProEventHandler:                                      │
-│    • showProgress() / hideProgress() / updateProgress()         │
-│    • refreshPage()                                              │
-│    • execPffAsync()                                             │
-└─────────────────────────┬───────────────────────────────────────┘
-                          │
-┌─────────────────────────▼───────────────────────────────────────┐
-│              WasmEventBridge (Kotlin/JS)                        │
-│         WasmDialogBridge (Kotlin/JS)                            │
-│                                                                 │
-│  Renders dialogs using HTML/CSS in the browser                  │
-│  Handles progress indicators and page refresh                   │
-│  Routes execPff to ActivityRouter                               │
-└─────────────────────────────────────────────────────────────────┘
+ the page (public/index.html)
+ ┌──────────────────────────────────────────────────────────────────────────┐
+ │  Kotlin/Wasm application              the host                           │
+ │  src/wasmJsMain  ──────────────┐      public/wasm/csentry-host.js        │
+ │  screens, entry, case list     │      dialogs, GPS, camera, frames, HTTP │
+ │                                │                  ▲                      │
+ │               115 functions    ▼                  │   70 services        │
+ │  ┌─────────────────────────────────────────────────────────────────────┐ │
+ │  │  the engine: csentryKMP.js + csentryKMP.wasm + csentryKMP.data      │ │
+ │  │  CSPro's C++ sources  +  wasm-engine/port (the browser's platform)  │ │
+ │  └─────────────────────────────────────────────────────────────────────┘ │
+ │                                ▲                                         │
+ │   frames with the engine's pages: HTML dialogs, question text, reports,  │
+ │   maps. Their script (action-invoker.js) calls the Action Invoker.       │
+ └──────────────────────────────────────────────────────────────────────────┘
+   the service worker (public/sw.js) answers the URLs of the engine's files
 ```
 
----
+| Part | Where | What it is |
+|---|---|---|
+| The engine | `public/wasm/csentryKMP.js`, `.wasm`, `.data` | CSPro's C++ engine and the port, compiled by Emscripten. The `.data` file holds the engine's assets: its messages, its HTML dialogs and pages, and an example application. |
+| The port | `wasm-engine/port/` | The C++ and JavaScript that make the browser a platform of CSPro, as `CSEntryDroid`'s JNI layer does for Android. |
+| The loader | `public/wasm/csentryKMP-loader.js` | Loads the engine, the storage and the host, and sets `window.CSEntry`. |
+| The host | `public/wasm/csentry-host.js` | Answers what the engine asks of the device. It has no dependency on the Kotlin application. |
+| The storage | `public/wasm/csentry-storage.js` | Copies the engine's folder `/csentry` from and to the browser's storage for the site (OPFS). |
+| The application | `src/commonMain`, `src/wasmJsMain` | The screens, written in Kotlin and compiled to WebAssembly. |
+| The service worker | `public/sw.js` | Answers requests for the engine's files, so that a page in a frame loads them by URL. |
 
-## JSPI Async Functions (C++ → JavaScript)
+## One thread, and calls that wait
 
-These functions use Emscripten's `EM_ASYNC_JS` macro with Asyncify to enable async C++/JavaScript interop.
+The engine on Windows and Android runs on a thread of its own. When logic calls `accept`, the engine's thread
+blocks until the user has chosen. In a browser the engine runs on the page's only thread, which cannot block.
 
-### Dialog Functions
+This build uses JavaScript Promise Integration (JSPI, the Emscripten option `-sJSPI`). When the engine has to
+wait, the browser suspends the engine's WebAssembly stack and gives the page a Promise. The page keeps
+running, shows the dialog, and settles the Promise when the user has answered; the engine then continues
+where it stopped. The engine's C++ code stays as it is, with a call that looks blocking.
 
-| Function | Purpose | Parameters | Returns |
-|----------|---------|------------|---------|
-| `jspi_showDialog` | Shows a named dialog (errmsg, choice, etc.) | `dialogName`, `inputDataJson` | `char*` (result JSON) or `0` |
-| `jspi_showHtmlDialog` | Shows an HTML-based dialog | `dialogPath`, `inputDataJson`, `displayOptionsJson` | `char*` (result JSON) or `0` |
-| `jspi_showModalDialog` | Shows a modal message box | `title`, `message`, `mbType` | `int` (button ID: IDOK=1, IDCANCEL=2, etc.) |
-| `jspi_getInputData` | Gets input data for a dialog | `dialogId` | `char*` (JSON data) or `0` |
-| `jspi_showMessage` | Shows message with custom buttons | `title`, `message`, `buttonsJson` | `int` (button index) |
-| `jspi_showChoiceDialog` | Shows choice/select dialog | `title`, `dataJson` | `int` (selected index, -1 if cancelled) |
-| `jspi_showShowDialog` | Shows data display dialog | `heading`, `columnsJson`, `dataJson` | `int` (0) |
-| `jspi_showSelcaseDialog` | Shows case selection dialog | `heading`, `columnsJson`, `dataJson` | `int` (selected index, -1 if cancelled) |
-| `jspi_editNote` | Shows note edit dialog | `note`, `title`, `caseNote` | `char*` (edited note) |
-| `jspi_viewFile` | Displays file in viewer | `content`, `contentType`, `title`, `accessToken` | `int` (1=success, 0=failure) |
-| `jspi_execPff` | Executes/launches another PFF file | `pffPath` | `int` (1=success, 0=failure) |
+This is why the engine needs no worker, no shared memory and no special headers from the server, and why it
+needs a recent browser: Chrome or Edge 137, Firefox 153, Safari 27.
 
----
+Two things follow, and the interface is built around them:
 
-## WasmApplicationInterface Methods
+- **A call from the page is a Promise when the engine may wait in it.** The other calls return at once.
+- **The page may call the engine while the engine waits.** A dialog that is open calls the Action Invoker.
+  Emscripten keeps one C stack for all calls, so calls that overlap must finish in the reverse of the order
+  in which they started. The port keeps that order (`settle` in `wasm-engine/port/js/host-library.js`).
 
-### Dialog & UI Methods
+## From the page to the engine
 
-| Method | CSPro Logic Function | Description | Status |
-|--------|---------------------|-------------|--------|
-| `DisplayCSHtmlDlg` | Internal dialog system | Shows CSPro HTML dialogs (errmsg, accept, etc.) | ✅ Implemented |
-| `DisplayHtmlDialogFunctionDlg` | `htmldialog()` | Shows custom HTML dialogs | ✅ Implemented |
-| `ShowModalDialog` | `errmsg()`, warnings | Shows modal OK/Cancel dialogs | ✅ Implemented |
-| `ShowMessage` | `errmsg()` with buttons | Shows message with custom buttons | ✅ Implemented |
-| `ShowChoiceDialog` | `accept()` | Shows choice selection dialog | ✅ Implemented |
-| `ShowShowDialog` | `show()` | Displays tabular data | ✅ Implemented |
-| `ShowSelcaseDialog` | `selcase()` | Case selection dialog | ✅ Implemented |
-| `EditNote` | `editnote()` | Note editing dialog | ✅ Implemented |
-| `DisplayErrorMessage` | Error handling | Displays error messages | ✅ Implemented |
+The engine's functions are bound with Emscripten's `embind` in one file,
+`wasm-engine/port/src/WasmBindings.cpp`. Each has one of three kinds, which says how it is called:
 
-### Progress Dialog Methods
+| Kind | Returns | When it runs | Functions |
+|---|---|---|---|
+| immediate | the value | at once, also while another call waits; it never waits for the page | 68 |
+| exclusive | a Promise | one at a time, in the order of the calls | 46 |
+| webview | a Promise | during the turn of the exclusive call that waits, or in a turn of its own; the messages of one page in order | 1 |
 
-| Method | Description | Status |
-|--------|-------------|--------|
-| `ShowProgressDialog` | Shows progress overlay with message | ✅ Implemented |
-| `HideProgressDialog` | Hides progress overlay | ✅ Implemented |
-| `UpdateProgressDialog` | Updates progress percentage and message | ✅ Implemented |
+| Object | Functions | What they are for |
+|---|---|---|
+| the module (`CSEntry.Module`) | 26 | files, PFF files, settings, the Action Invoker for pages, reports from the page |
+| `CSProEngine` (`CSEntry.engine`) | 83 | one application: opening it, cases, the page of fields, values, notes, the case tree, logic |
+| `DeploymentPackageDownloader` | 6 | applications from a server |
 
-### System & Execution Methods
+An error of the engine is a `CSProEngineError`: thrown by an immediate call, and the rejection of a Promise.
 
-| Method | CSPro Logic Function | Description | Status |
-|--------|---------------------|-------------|--------|
-| `ExecPff` | `execpff()` | Launches another PFF application | ✅ Implemented |
-| `ExecSystem` | `execsystem()` | Executes system commands | ❌ Not available in browser |
-| `ExecSystemApp` | System app launch | Launches system applications | ❌ Not available in browser |
-| `RunPffExecutor` | PFF execution | Runs PFF executor | ❌ Not available in browser |
+The engine says how each function is called in `Module.engineCalls`, and the record
+`wasm-engine/api/engine-calls.json` is written from it.
 
-### File & View Methods
+The 128 functions of the Android version's JNI layer are the model: 75 have the same name here, 41 have
+another name or are part of one function, and 12 have none because a browser has no use for them. The table
+is in [ANDROID_TO_KMP_PORTING_REPORT.md](ANDROID_TO_KMP_PORTING_REPORT.md).
 
-| Method | CSPro Logic Function | Description | Status |
-|--------|---------------------|-------------|--------|
-| `View` | `view()` | Views files (HTML, text, images) | ✅ Implemented |
-| `GetHtmlDialogsDirectory` | Internal | Returns HTML dialogs path | ✅ Implemented |
+## From the engine to the page
 
-### GPS & Location Methods
+The engine asks the page for a service by name, with a JSON object of arguments, and gets JSON back:
 
-| Method | CSPro Logic Function | Description | Status |
-|--------|---------------------|-------------|--------|
-| `GpsOpen` | `gps(open)` | Opens GPS connection | ⚠️ Stub (could use Web Geolocation API) |
-| `GpsClose` | `gps(close)` | Closes GPS connection | ⚠️ Stub |
-| `GpsRead` | `gps(read)` | Reads GPS coordinates | ⚠️ Stub |
-| `GpsReadLast` | `gps(readlast)` | Reads last GPS reading | ⚠️ Stub |
-| `GpsReadInteractive` | `gps()` interactive | Interactive GPS reading | ⚠️ Stub |
-
-### Authentication & Credentials
-
-| Method | CSPro Logic Function | Description | Status |
-|--------|---------------------|-------------|--------|
-| `ShowLoginDialog` | Login UI | Shows login dialog | ⚠️ Stub |
-| `AuthorizeDropbox` | Dropbox OAuth | Dropbox authorization | ⚠️ Stub |
-| `StoreCredential` | `setproperty()` | Stores credentials (in memory) | ✅ Implemented (memory only) |
-| `RetrieveCredential` | `getproperty()` | Retrieves credentials | ✅ Implemented (memory only) |
-| `GetPassword` | Password input | Password input dialog | ⚠️ Stub |
-
-### Bluetooth Methods
-
-| Method | Description | Status |
-|--------|-------------|--------|
-| `ChooseBluetoothDevice` | Bluetooth device selection | ❌ Not available (limited Web Bluetooth support) |
-| `CreateAndroidBluetoothAdapter` | Bluetooth adapter | ❌ Not available |
-
-### Network Methods
-
-| Method | Description | Status |
-|--------|-------------|--------|
-| `CreateAndroidHttpConnection` | HTTP connection | ⚠️ Stub (use fetch API) |
-| `CreateAndroidFtpConnection` | FTP connection | ❌ Not available |
-| `IsNetworkConnected` | Network status | ✅ Implemented (assumes online) |
-
-### Device & System Info Methods
-
-| Method | CSPro Logic Function | Description | Status |
-|--------|---------------------|-------------|--------|
-| `GetProperty` | `getproperty()` | Gets system properties | ✅ Implemented |
-| `SetProperty` | `setproperty()` | Sets system properties | ✅ Implemented |
-| `GetMaxDisplaySize` | Display info | Returns screen dimensions | ✅ Implemented (default values) |
-| `GetMediaFilenames` | Media access | Gets media file list | ⚠️ Stub |
-| `GetUsername` | `username()` | Returns username | ✅ Implemented ("WebUser") |
-| `GetDeviceId` | `getdeviceid()` | Returns unique device ID | ✅ Implemented (random UUID) |
-| `GetLocaleLanguage` | `getlanguage()` | Returns locale language | ✅ Implemented ("en") |
-| `GetUpTime` | System uptime | Returns system uptime | ⚠️ Stub |
-
-### Multimedia Methods
-
-| Method | CSPro Logic Function | Description | Status |
-|--------|---------------------|-------------|--------|
-| `BarcodeRead` | `barcode()` | Reads barcode | ⚠️ Stub (could use BarcodeDetector API) |
-| `AudioPlay` | `audio(play)` | Plays audio file | ⚠️ Stub (could use Web Audio API) |
-| `AudioStartRecording` | `audio(record)` | Starts audio recording | ⚠️ Stub (could use MediaRecorder API) |
-| `AudioStopRecording` | `audio(stop)` | Stops audio recording | ⚠️ Stub |
-| `AudioRecordInteractive` | `audio()` interactive | Interactive audio recording | ⚠️ Stub |
-| `CaptureImage` | `image()` | Captures image | ⚠️ Stub (could use getUserMedia) |
-
-### Geometry Methods
-
-| Method | Description | Status |
-|--------|-------------|--------|
-| `CapturePolygonTrace` | Polygon tracing | ⚠️ Stub |
-| `CapturePolygonWalk` | Polygon walking | ⚠️ Stub |
-
-### Paradata Methods
-
-| Method | Description | Status |
-|--------|-------------|--------|
-| `ParadataDriverManager` | Paradata management | ⚠️ Stub |
-| `ParadataDeviceInfoQuery` | Device info for paradata | ✅ Implemented (browser values) |
-| `ParadataDeviceStateQuery` | Device state for paradata | ⚠️ Stub |
-
-### Other Methods
-
-| Method | Description | Status |
-|--------|-------------|--------|
-| `GetObjectTransporter` | ActionInvoker support | ✅ Implemented (WasmObjectTransporter) |
-| `RefreshPage` | Page refresh trigger | ✅ Implemented |
-| `EngineAbort` | Engine abort | ⚠️ Stub |
-| `PartialSave` | Partial case save | ✅ Implemented (returns true) |
-| `RunEngineUIProcessor` | Engine UI processing | ✅ Implemented |
-| `CreateMapUI` | Map UI creation | ⚠️ Stub |
-| `CreateUserbar` | Userbar creation | ⚠️ Stub |
-
----
-
-## WasmEventBridge (Kotlin/JS)
-
-### Registered JavaScript Handlers
-
-The `WasmEventBridge` registers handlers on `window.CSProEventHandler`:
-
-| Handler | Purpose | Called By |
-|---------|---------|-----------|
-| `execPffAsync(pffPath)` | Stores pending PFF path for later execution | `jspi_execPff` in C++ |
-| `getPendingPff()` | Returns and clears pending PFF path | Kotlin `EntryActivity` |
-| `hasPendingPff()` | Checks if a pending PFF exists | Kotlin `EntryActivity` |
-| `showProgress(message)` | Shows progress dialog (via EM_ASM) | C++ `ShowProgressDialog` |
-| `hideProgress()` | Hides progress dialog (via EM_ASM) | C++ `HideProgressDialog` |
-| `updateProgress(percent, message)` | Updates progress (via EM_ASM) | C++ `UpdateProgressDialog` |
-| `refreshPage(contents)` | Triggers page refresh (via EM_ASM) | C++ `RefreshPage` |
-
-### Kotlin API
-
-```kotlin
-object WasmEventBridge {
-    // Registration
-    fun register()           // Register handlers with window.CSProEventHandler
-    fun unregister()         // Unregister handlers
-    
-    // ExecPff Support
-    fun hasPendingPff(): Boolean      // Check for pending PFF
-    fun getPendingPff(): String?      // Get and clear pending PFF path
-    
-    // Progress Dialog
-    fun handleShowProgress(message: String)
-    fun handleHideProgress()
-    fun handleUpdateProgress(percent: Int, message: String): Boolean  // Returns cancelled
-    fun cancelProgress()
-    fun isProgressCancelled(): Boolean
-    
-    // Page Refresh
-    fun handleRefreshPage(contents: Int)
-    
-    // Listeners
-    fun addRefreshListener(listener: (Int) -> Unit)
-    fun removeRefreshListener(listener: (Int) -> Unit)
-    fun addProgressListener(listener: ProgressListener)
-    fun removeProgressListener(listener: ProgressListener)
-}
-
-interface ProgressListener {
-    fun onShowProgress(message: String)
-    fun onHideProgress()
-    fun onUpdateProgress(percent: Int, message: String?): Boolean
-}
+```
+C++   WebHost::CallAndWait("ui.showChoiceDialog", arguments)      wasm-engine/port/src/Host.h
+JS    Module.csproHost['ui.showChoiceDialog']({ title, choices }) public/wasm/csentry-host.js
 ```
 
----
+| In C++ | Use |
+|---|---|
+| `WebHost::Call` | A service that the page answers at once. |
+| `WebHost::CallAndWait` | A service that the page may answer with a Promise. It throws when the engine is in a call that cannot wait. |
+| `WebHost::Request` | Waits when the engine can, and otherwise takes the answer only if the page has it at once. |
+| `WebHost::TryCall`, `TryCallAndWait`, `TryRequest` | The same, and give nothing when the page does not provide the service or reports an error. |
+| `WebHost::Pause` | Lets the browser paint and handle events, then continues. |
+| `WebHost::WaitForSignal`, `Signal` | One call waits until another call tells it to continue. |
+| `WebHost::HttpRequest` | A request to a server, whose answer is read a piece at a time. |
 
-## ActionInvoker Support
+A service gets a second argument, `{ canWait }`, which says whether the engine is in a call that can wait
+for a Promise. A service that the page does not provide counts as not supported: the engine then uses its
+default or reports that the function is not available. A host can provide `call(method, args, context)`
+and gets there every request for which it has no method.
 
-### WasmObjectTransporter
+The 70 names are in the record `wasm-engine/api/host-methods.json`, which is read from the port's sources.
 
-The `WasmObjectTransporter` class provides ActionInvoker runtime support:
+### CSPro's application interface
 
-```cpp
-class WasmObjectTransporter : public CommonObjectTransporter {
-    // Disables access token checks for external callers
-    bool DisableAccessTokenCheckForExternalCallers() const override { return true; }
-    
-    // Provides InterpreterAccessor for Logic.eval support
-    std::shared_ptr<InterpreterAccessor> OnGetInterpreterAccessor() override;
-    
-    // Set engine driver after initialization
-    void SetEngineDriver(CEngineDriver* engineDriver);
-};
-```
+CSPro reaches the device through one C++ class, its application interface (`BaseApplicationInterface`).
+Android implements it with JNI calls to Java. The port implements it in
+`wasm-engine/port/src/WasmApplicationInterface.cpp`: the 64 functions that the interface has in a build of the
+CSPro-DS fork for the web. The public source has 60, without the four of the secure store.
 
-### Supported ActionInvoker Actions
+| How the function is answered | Functions |
+|---|---|
+| It asks a service of the page. Examples: `ShowChoiceDialog` asks `ui.showChoiceDialog`, `GpsRead` asks `gps.read`, `ExecPff` asks `system.execPff`. | 43 |
+| It reads what the page said once about the device (`device.getInfo`): `GetMaxDisplaySize`, `GetUsername`, `GetDeviceId`, `GetLocaleLanguage`, `ParadataDeviceInfoQuery`. | 5 |
+| It uses another function of the interface: `DisplayErrorMessage` and `EngineAbort` show a message; `DisplayCSHtmlDlg` and `DisplayHtmlDialogFunctionDlg` show an HTML dialog. | 4 |
+| It gives an object of the port, which asks the page in turn: `CreateHttpConnection` (`http.request`), `CreateMapUI` (the `map.` services), `CreateUserbar` (`userbar.update`), `GetObjectTransporter`. | 4 |
+| The engine answers alone: `PartialSave`, `RunEngineUIProcessor`, `RunPffExecutor`, `GetHtmlDialogsDirectory`, `GetUpTime`. | 5 |
+| A browser cannot do it: `ChooseBluetoothDevice`, `CreateBluetoothAdapter`, `CreateFtpConnection`. The connection fails with a message. | 3 |
 
-| Action | Description |
-|--------|-------------|
-| `UI_getInputData` | Gets input data for dialogs |
-| Logic evaluation | Via `InterpreterAccessor` from engine driver |
+The Action Invoker has functions of its own that need the device (the clipboard, shortcuts, documents, serial
+ports). They are in `wasm-engine/port/src/WasmActionInvoker.cpp` and ask the `clipboard.`, `system.` and
+`serial.` services.
 
----
+### What the engine imports
 
-## Implementation Status Summary
+The services above travel through a few functions that the engine imports from JavaScript
+(`wasm-engine/port/js/host-library.js`):
 
-| Category | Implemented | Stub/Partial | Not Available |
-|----------|-------------|--------------|---------------|
-| **Dialogs** | 10 | 0 | 0 |
-| **Progress** | 3 | 0 | 0 |
-| **System/Exec** | 1 | 0 | 3 |
-| **File/View** | 2 | 0 | 0 |
-| **GPS** | 0 | 5 | 0 |
-| **Auth/Creds** | 2 | 3 | 0 |
-| **Bluetooth** | 0 | 0 | 2 |
-| **Network** | 1 | 1 | 1 |
-| **Device Info** | 6 | 2 | 0 |
-| **Multimedia** | 0 | 5 | 0 |
-| **Paradata** | 1 | 2 | 0 |
-| **Other** | 5 | 3 | 0 |
+| Functions | Use |
+|---|---|
+| `csweb_host_has`, `csweb_host_call`, `csweb_host_call_async` | whether the page provides a service; a service answered at once; one that the engine waits for |
+| `csweb_task_enter`, `csweb_task_leave`, `csweb_task_is_top`, `csweb_task_wait_until_top` | the order of the calls that overlap |
+| `csweb_pause`, `csweb_wait_for_signal`, `csweb_signal` | waiting without a service |
+| `csweb_http_request`, `csweb_http_read`, `csweb_http_close`, `csweb_http_cancel_all` | requests to servers |
+| `csweb_blob_size`, `csweb_blob_read`, `csweb_blob_free` | bytes that the page gives to the engine |
+| `csweb_geolocation_watch_start`, `csweb_geolocation_watch_stop` | positions that the page reads for a watch |
+| `csweb_register_calls` | the list behind `Module.engineCalls` |
 
-**Legend:**
-- ✅ **Implemented** - Fully functional in browser environment
-- ⚠️ **Stub/Partial** - Returns default values or could be implemented with Web APIs
-- ❌ **Not Available** - Cannot be implemented in browser due to platform limitations
+## The engine's pages
 
----
+CSPro shows much of its interface as HTML: its dialogs, the question text, reports, maps, and the pages that
+an application's logic displays. These pages use CSPro's script `action-invoker.js` to call the engine.
 
-## Browser API Opportunities
+1. The engine asks the page to show a page, for example with `ui.showHtmlDialog`, and gives its URL. The URL
+   is under `<site>/engine/<instance>/wlfs/`.
+2. The host puts a frame over the window and loads the URL. The service worker receives the request and asks
+   the page that runs the engine, which reads the file with `Module.getVirtualFile`.
+3. The page in the frame finds the host (`window.CSEntryPageHost`) and connects. The host creates a web view
+   in the engine for it with `Module.actionInvokerCreateWebView`.
+4. Each call of the page's script reaches the engine through `Module.actionInvokerProcessMessage` (a call
+   without `Async`) or `Module.actionInvokerProcessMessageAsync`.
+5. When the page closes, the host gives the result to the engine and releases the web view.
 
-Several stub methods could potentially be implemented using modern Web APIs:
+The engine's pages are CSPro's own files, unchanged. They need `https` or `localhost`, because a service
+worker works only there.
 
-| Feature | Web API | Browser Support |
-|---------|---------|-----------------|
-| GPS | `navigator.geolocation` | All modern browsers |
-| Barcode | `BarcodeDetector` | Chrome 83+, Edge 83+ |
-| Audio Recording | `MediaRecorder` | All modern browsers |
-| Audio Playback | `HTMLAudioElement`, Web Audio API | All modern browsers |
-| Camera/Image | `navigator.mediaDevices.getUserMedia()` | All modern browsers |
-| Bluetooth | Web Bluetooth API | Chrome, Edge (HTTPS required) |
+## Features that depend on the source
 
----
+The engine builds from two sources (`wasm-engine/engine-source.json`). `Module.getEngineFeatures()` says what
+the engine that is loaded has:
 
-## Version History
+| Feature | CSPro-DS fork (shipped) | Public CSPro source |
+|---|---|---|
+| `encryptedDataFiles` | yes | no |
+| `independentLevels` | yes | no |
+| `geolocation` | yes | no |
+| `geolocationWatch` | yes | no |
+| `serialPorts` | yes | no |
+| `secureStore` | yes | no |
+| `wifiDirect` | yes | no |
+| `multicastLock` | yes | no |
+| Actions of the Action Invoker | 208 | 85 |
 
-| Date | Changes |
-|------|---------|
-| 2026-01-14 | Added ExecPff support (`jspi_execPff`, `WasmEventBridge.execPffAsync`) |
-| 2026-01-14 | Initial documentation |
+The functions of the interface are the same for both sources, except `geolocationWatchReading`, which exists
+only with `geolocationWatch`.
+
+## The files of the port
+
+| File in `wasm-engine/port/` | What it holds |
+|---|---|
+| `src/WasmBindings.cpp` | The functions that the page calls, and their kinds. |
+| `src/WasmEngineInterface.cpp` | The engine as the page uses it: one engine, one application at a time. It adds to CSPro's entry interface what Android adds in `AndroidEngineInterface`. |
+| `src/WasmApplicationInterface.cpp` | CSPro's application interface for the browser. |
+| `src/Host.cpp`, `src/Host.h` | The engine's side of the calls to the page. |
+| `js/host-library.js` | The JavaScript side of the same, and the order of the calls. |
+| `src/WasmActionInvoker.cpp` | The Action Invoker for pages in frames, and its functions that need the device. |
+| `src/WasmHttpConnection.cpp` | HTTP for synchronization and the `Network` actions. |
+| `src/WasmLocalFileServer.cpp`, `WASM/WasmController.h` | The engine's files as URLs. |
+| `src/WasmHtmlMapUI.cpp` | A map, which is one of CSPro's HTML map pages in a frame. |
+| `src/WasmUserbar.h` | The userbar of an application. |
+| `compat/standard-headers.h` | Standard headers that CSPro's sources rely on and that Emscripten 7's C++ library no longer includes for them. |
+
+Nine patches change the engine's own sources where the port cannot do it from outside. They are in
+`wasm-engine/patches/` and are described in [`wasm-engine/README.md`](../wasm-engine/README.md).
+
+## How the documents stay true
+
+`npm run check:engine` runs five checks and fails when one of them does:
+
+| Check | What it compares |
+|---|---|
+| `write-engine-calls.mjs --check` | `api/engine-calls.json` with what the built engine reports in `Module.engineCalls` |
+| `write-host-methods.mjs --check` | `api/host-methods.json` with the service names in the port's sources |
+| `check-android-interface.mjs` | `api/android-interface.json` with `engine-calls.json`: every Android function has its place |
+| `write-actions.mjs --check` | `api/actions.json` with the engine's script for pages |
+| `check-api-docs.mjs` | The tables of `ENGINE_API.md` and `ENGINE_HOST_API.md` with the records, and the generated tables of two other documents |
+
+The scripts are in `wasm-engine/scripts/` and the records in `wasm-engine/api/`.
+
+## Tests
+
+| Tests | Number | What they use |
+|---|---|---|
+| `wasm-engine/tests/module.test.mjs` | 41 | the functions of the module, and the built files themselves |
+| `wasm-engine/tests/entry.test.mjs` | 51 | `CSProEngine`: cases from start to end, an encrypted data file, an application with two levels |
+| `wasm-engine/tests/fields.test.mjs` | 13 | the values that a page gives the fields of each kind |
+| `wasm-engine/tests/dialogs.test.mjs` | 20 | HTML dialogs, calls that overlap, access tokens |
+| `wasm-engine/tests/actions.test.mjs` | 40 | the Action Invoker |
+| `wasm-engine/tests/logic.test.mjs` | 56 | what logic asks of the page |
+| `wasm-engine/tests/misuse.test.mjs` | 10 | every function of `CSProEngine` called at the wrong time |
+| `tests/app/application.test.mjs` | 10 | the real page in a browser |
+
+The first seven run the engine in Node with a stand-in for the page (`npm run test:engine`, 231 tests). The
+last one runs the site in Chrome (`npm run test:app`). The results are in
+[PORTING_VERIFICATION_REPORT.md](PORTING_VERIFICATION_REPORT.md).

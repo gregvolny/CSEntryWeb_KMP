@@ -1,808 +1,515 @@
 package gov.census.cspro.ui
 
 import gov.census.cspro.bridge.CNPifFile
-import gov.census.cspro.storage.OpfsService
+import gov.census.cspro.engine.CSProEngineService
+import gov.census.cspro.platform.CSEntryRuntime
+import gov.census.cspro.storage.EngineFiles
+import gov.census.cspro.storage.ImportResult
+import gov.census.cspro.util.attempt
+import gov.census.cspro.util.describeForLog
 import kotlinx.browser.document
+import kotlinx.browser.localStorage
 import kotlinx.browser.window
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
-import org.w3c.dom.*
+import org.w3c.dom.HTMLElement
 
-// Top-level JS interop for file input
-@JsFun("() => { const input = document.createElement('input'); input.type = 'file'; return input; }")
-private external fun jsCreateInputElement(): HTMLInputElement
+/** What the user chose on the Settings screen and in the case tree, kept by the browser for this site. */
+internal object Preferences {
 
-@JsFun("(input) => { input.webkitdirectory = true; }")
-private external fun jsSetWebkitDirectory(input: JsAny)
+    private const val SHOW_HIDDEN_APPLICATIONS = "csentry.showHiddenApplications"
+    private const val CASE_TREE_SHOWS_NAMES = "csentry.caseTree.showsNames"
+    private const val CASE_TREE_SHOWS_SKIPPED_FIELDS = "csentry.caseTree.showsSkippedFields"
 
-@JsFun("(input) => input.files")
-private external fun jsGetInputFiles(input: JsAny): JsAny?
+    // a browser can refuse to keep anything (a policy, private browsing): the choice then lasts as long as the page
+    private val unsaved = mutableMapOf<String, String>()
 
-@JsFun("(files, i) => files.item(i)")
-private external fun jsFileListItem(files: JsAny, i: Int): JsAny?
+    /** Lists the applications whose PFF says ShowInApplicationListing=Hidden. */
+    var showHiddenApplications: Boolean
+        get() = read(SHOW_HIDDEN_APPLICATIONS) == "true"
+        set(value) = write(SHOW_HIDDEN_APPLICATIONS, value.toString())
 
-@JsFun("(files) => files ? files.length : 0")
-private external fun jsFileListLength(files: JsAny?): Int
+    /** The case tree shows the labels of its items; when false, their names. */
+    var caseTreeShowsLabels: Boolean
+        get() = read(CASE_TREE_SHOWS_NAMES) != "true"
+        set(value) = write(CASE_TREE_SHOWS_NAMES, (!value).toString())
 
-@JsFun("(file) => file.name")
-private external fun jsGetFileName(file: JsAny): String
+    /** The case tree of a system controlled application also shows the fields that were skipped. */
+    var caseTreeShowsSkippedFields: Boolean
+        get() = read(CASE_TREE_SHOWS_SKIPPED_FIELDS) == "true"
+        set(value) = write(CASE_TREE_SHOWS_SKIPPED_FIELDS, value.toString())
 
-@JsFun("(file) => file.webkitRelativePath || file.name")
-private external fun jsGetRelativePath(file: JsAny): String
+    private fun read(key: String): String? = unsaved[key] ?: runCatching { localStorage.getItem(key) }.getOrNull()
 
-// Native File System API
-@JsFun("() => window.showDirectoryPicker()")
-private external fun jsShowDirectoryPicker(): JsAny // Returns Promise<FileSystemDirectoryHandle>
-
-@JsFun("(handle) => handle.name")
-private external fun jsGetHandleName(handle: JsAny): String
-
-@JsFun("(handle) => handle.values()")
-private external fun jsGetHandleValues(handle: JsAny): JsAny // Returns AsyncIterator
-
-@JsFun("""(iterator) => {
-    return (async function() {
-        const arr = [];
-        for await (const entry of iterator) {
-            arr.push(entry);
-        }
-        return arr;
-    })();
-}""")
-private external fun jsAsyncIteratorToArray(iterator: JsAny): JsAny
-
-@JsFun("(entry) => entry.kind === 'file'")
-private external fun jsIsFileHandle(entry: JsAny): Boolean
-
-@JsFun("(entry) => entry.kind === 'directory'")
-private external fun jsIsDirectoryHandle(entry: JsAny): Boolean
-
-@JsFun("(fileHandle) => fileHandle.getFile()")
-private external fun jsGetFileFromHandle(fileHandle: JsAny): JsAny // Returns Promise<File>
-
-@JsFun("(file) => file.arrayBuffer()")
-private external fun jsReadArrayBuffer(file: JsAny): JsAny
-
-// Array buffer helpers - must be top-level for WASM
-@JsFun("(buffer) => new Uint8Array(buffer)")
-private external fun jsArrayBufferToUint8Array(buffer: JsAny): JsAny
-
-@JsFun("(arr, i) => arr[i]")
-private external fun jsUint8ArrayGet(arr: JsAny, i: Int): Int
-
-@JsFun("(arr) => arr.length")
-private external fun jsUint8ArrayLength(arr: JsAny): Int
-
-@JsFun("() => Date.now()")
-private external fun jsDateNow(): Double
-
-// Simple promise callback wrapper
-private fun jsAwaitPromise(promise: JsAny, callback: (JsAny) -> Unit) {
-    jsPromiseThenCallback(promise, callback)
+    private fun write(key: String, value: String) {
+        if (runCatching { localStorage.setItem(key, value) }.isFailure) unsaved[key] = value
+    }
 }
 
-@JsFun("(promise, callback) => promise.then((result) => callback(result))")
-private external fun jsPromiseThenCallback(promise: JsAny, callback: (JsAny) -> Unit)
-
 /**
- * Web equivalent of Android's ApplicationsListActivity
- * Displays list of available CSPro applications
- * Matches Android CSEntryDroid UI design exactly
+ * The applications that the browser keeps for this site: the first screen. This is the counterpart of the
+ * Android CSEntry's ApplicationsListActivity and ApplicationsFragment, and follows their rules:
+ *
+ *  - every PFF under the engine's directory is listed by its description, unless the PFF says otherwise
+ *    (ShowInApplicationListing);
+ *  - a data entry application opens with its cases, any other kind runs to its end;
+ *  - CSPro's system settings can take lines out of the menu, and can have a single application start by
+ *    itself.
+ *
+ * Where the Android CSEntry reads applications from the device's storage, this screen has the user choose
+ * the folder or the files of an application, which are copied to what the browser keeps for the site.
  */
 class ApplicationsListActivity : BaseActivity() {
+
+    private class Application(val pffPath: String, val description: String)
+
     private val scope = MainScope()
-    private var container: HTMLElement? = null
-    private val applications = mutableListOf<ApplicationInfo>()
-    private var menuVisible = false
-    private var addAppModalVisible = false
-    
-    data class ApplicationInfo(
-        val filename: String,
-        val description: String,
-        val isEntryApp: Boolean
-    )
-    
+    private val engine = CSProEngineService.getInstance()
+
+    private var content: HTMLElement? = null
+    private var listElement: HTMLElement? = null
+    private var noticeElement: HTMLElement? = null
+    private var addDialog: HTMLElement? = null
+    private var progressStatus: HTMLElement? = null
+    private var progressBar: HTMLElement? = null
+    private var progressText: HTMLElement? = null
+
+    /** The engine is loaded and the applications are listed. */
+    private var ready = false
+
+    /** Files are being added. */
+    private var busy = false
+
     override fun onCreate() {
         super.onCreate()
-        setContentView("applications_list")
+        setContentView("applications_list_activity")
     }
-    
+
     override fun setContentView(layoutId: String) {
-        container = document.getElementById("app") as? HTMLElement
-        
-        if (container == null) {
-            println("[ApplicationsListActivity] Container not found")
-            return
-        }
-        
-        render()
-        loadApplications()
-    }
-    
-    private fun render() {
-        // Android-style layout matching fragment_applications_layout.xml exactly
-        container?.innerHTML = """
-            <div class="activity applications-list-activity">
-                <!-- Toolbar with menu - matches Android ActionBar -->
-                <div class="toolbar">
-                    <button class="toolbar-nav-btn" id="btn-nav" title="Navigation">
-                        <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
-                            <path d="M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z"/>
-                        </svg>
-                    </button>
-                    <span class="toolbar-title">CSEntry</span>
-                    <div class="toolbar-menu">
-                        <div class="dropdown-menu-container">
-                            <button id="btn-menu" class="toolbar-menu-btn" title="More options">
-                                <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
-                                    <circle cx="12" cy="5" r="2"/>
-                                    <circle cx="12" cy="12" r="2"/>
-                                    <circle cx="12" cy="19" r="2"/>
-                                </svg>
-                            </button>
-                            <div id="dropdown-menu" class="dropdown-menu hidden">
-                                <button class="menu-item" id="menu-about">About CSEntry</button>
-                                <button class="menu-item" id="menu-help">Help</button>
-                                <div class="menu-divider"></div>
-                                <button class="menu-item" id="menu-add">Add Application</button>
-                                <button class="menu-item" id="menu-update">Update Installed Applications</button>
-                                <div class="menu-divider"></div>
-                                <button class="menu-item" id="menu-settings">Settings</button>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-                
-                <!-- Main content - matches fragment_applications_layout.xml -->
-                <div class="activity-content">
-                    <div class="applications-container">
-                        <!-- Title in CSPro green (30sp in Android) -->
-                        <h1 class="applications-title">Entry Applications</h1>
-                        
-                        <!-- Applications list (RecyclerView equivalent) -->
-                        <ul id="apps-list" class="applications-list-view">
-                            <li class="app-loading">
-                                <div class="loading-spinner"></div>
-                                <span>Loading applications...</span>
-                            </li>
-                        </ul>
-                    </div>
-                </div>
-                
-                <!-- Add Application Modal -->
-                <div id="add-app-modal" class="modal-overlay" style="display: none;">
-                    <div class="modal-dialog add-app-modal">
-                        <div class="modal-header">
-                            <h2>Add Application</h2>
-                            <button id="modal-close" class="modal-close-btn">&times;</button>
-                        </div>
-                        <div class="modal-body">
-                            <p class="modal-instruction">Choose where to add an application from:</p>
-                            
-                            <div class="add-app-options">
-                                <button class="add-app-option" id="option-folder">
-                                    <div class="option-icon">
-                                        <svg width="48" height="48" viewBox="0 0 24 24" fill="#488840">
-                                            <path d="M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/>
-                                        </svg>
-                                    </div>
-                                    <div class="option-text">
-                                        <h3>Local Folder</h3>
-                                        <p>Select a folder containing CSPro application files (.pen, .pff, .dcf)</p>
-                                    </div>
-                                </button>
-                                
-                                <button class="add-app-option" id="option-file">
-                                    <div class="option-icon">
-                                        <svg width="48" height="48" viewBox="0 0 24 24" fill="#488840">
-                                            <path d="M14 2H6c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z"/>
-                                        </svg>
-                                    </div>
-                                    <div class="option-text">
-                                        <h3>Run Local Application</h3>
-                                        <p>Select an application folder from your device to run</p>
-                                    </div>
-                                </button>
-                                
-                                <button class="add-app-option" id="option-url" disabled>
-                                    <div class="option-icon">
-                                        <svg width="48" height="48" viewBox="0 0 24 24" fill="#999">
-                                            <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 17.93c-3.95-.49-7-3.85-7-7.93 0-.62.08-1.21.21-1.79L9 15v1c0 1.1.9 2 2 2v1.93zm6.9-2.54c-.26-.81-1-1.39-1.9-1.39h-1v-3c0-.55-.45-1-1-1H8v-2h2c.55 0 1-.45 1-1V7h2c1.1 0 2-.9 2-2v-.41c2.93 1.19 5 4.06 5 7.41 0 2.08-.8 3.97-2.1 5.39z"/>
-                                        </svg>
-                                    </div>
-                                    <div class="option-text">
-                                        <h3>From Server (Coming Soon)</h3>
-                                        <p>Download from a CSWeb server</p>
-                                    </div>
-                                </button>
-                            </div>
-                            
-                            <!-- Upload Progress -->
-                            <div id="upload-status" class="upload-status" style="display: none;">
-                                <div class="progress-container">
-                                    <div id="upload-progress-bar" class="progress-bar"></div>
-                                </div>
-                                <p id="upload-progress-text">Preparing files...</p>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        """.trimIndent()
-        
-        attachEventListeners()
-    }
-    
-    private fun attachEventListeners() {
-        val btnMenu = document.getElementById("btn-menu") as? HTMLButtonElement
-        val dropdownMenu = document.getElementById("dropdown-menu") as? HTMLDivElement
-        
-        // Toggle dropdown menu
-        btnMenu?.addEventListener("click", { e ->
-            e.stopPropagation()
-            menuVisible = !menuVisible
-            if (menuVisible) {
-                dropdownMenu?.classList?.remove("hidden")
-            } else {
-                dropdownMenu?.classList?.add("hidden")
-            }
-        })
-        
-        // Close menu when clicking elsewhere
-        document.addEventListener("click", {
-            if (menuVisible) {
-                dropdownMenu?.classList?.add("hidden")
-                menuVisible = false
-            }
-        })
-        
-        // Menu item handlers (matching Android menu options)
-        (document.getElementById("menu-about") as? HTMLButtonElement)?.addEventListener("click", {
-            closeDropdownMenu()
-            onAboutClicked()
-        })
-        
-        (document.getElementById("menu-help") as? HTMLButtonElement)?.addEventListener("click", {
-            closeDropdownMenu()
-            onHelpClicked()
-        })
-        
-        (document.getElementById("menu-add") as? HTMLButtonElement)?.addEventListener("click", {
-            closeDropdownMenu()
-            showAddApplicationModal()
-        })
-        
-        (document.getElementById("menu-update") as? HTMLButtonElement)?.addEventListener("click", {
-            closeDropdownMenu()
-            onUpdateApplicationsClicked()
-        })
-        
-        (document.getElementById("menu-settings") as? HTMLButtonElement)?.addEventListener("click", {
-            closeDropdownMenu()
-            onSettingsClicked()
-        })
-        
-        // Modal event listeners
-        val modal = document.getElementById("add-app-modal") as? HTMLDivElement
-        val modalCloseBtn = document.getElementById("modal-close") as? HTMLButtonElement
-        
-        modalCloseBtn?.addEventListener("click", {
-            hideAddApplicationModal()
-        })
-        
-        // Click outside modal to close
-        modal?.addEventListener("click", { e ->
-            if ((e.target as? HTMLElement)?.classList?.contains("modal-overlay") == true) {
-                hideAddApplicationModal()
-            }
-        })
-        
-        // Add app option handlers
-        (document.getElementById("option-folder") as? HTMLButtonElement)?.addEventListener("click", {
-            onSelectFolderClicked()
-        })
-        
-        (document.getElementById("option-file") as? HTMLButtonElement)?.addEventListener("click", {
-            onSelectFileClicked()
-        })
-    }
-    
-    private fun closeDropdownMenu() {
-        val dropdownMenu = document.getElementById("dropdown-menu") as? HTMLDivElement
-        dropdownMenu?.classList?.add("hidden")
-        menuVisible = false
-    }
-    
-    private fun showAddApplicationModal() {
-        val modal = document.getElementById("add-app-modal") as? HTMLDivElement
-        modal?.style?.display = "flex"
-        addAppModalVisible = true
-        
-        // Reset upload status
-        val uploadStatus = document.getElementById("upload-status") as? HTMLDivElement
-        uploadStatus?.style?.display = "none"
-    }
-    
-    private fun hideAddApplicationModal() {
-        val modal = document.getElementById("add-app-modal") as? HTMLDivElement
-        modal?.style?.display = "none"
-        addAppModalVisible = false
-    }
-    
-    private fun onSelectFolderClicked() {
-        scope.launch {
-            try {
-                println("[ApplicationsListActivity] Selecting folder...")
-                
-                // Show progress
-                val uploadStatus = document.getElementById("upload-status") as? HTMLDivElement
-                val progressText = document.getElementById("upload-progress-text") as? HTMLElement
-                val progressBar = document.getElementById("upload-progress-bar") as? HTMLDivElement
-                
-                uploadStatus?.style?.display = "block"
-                progressText?.textContent = "Select a folder containing CSPro application files..."
-                progressBar?.style?.width = "0%"
-                
-                // Create file input for folder selection
-                val input = jsCreateInputElement()
-                jsSetWebkitDirectory(input)
-                
-                // Wait for user to select folder
-                val files = selectFilesWithInput(input)
-                
-                if (files.isEmpty()) {
-                    progressText?.textContent = "No folder selected"
-                    return@launch
-                }
-                
-                progressText?.textContent = "Processing ${files.size} files..."
-                
-                // Process and upload files to OPFS
-                var uploadedCount = 0
-                var appFolderName: String? = null
-                
-                for ((index, fileInfo) in files.withIndex()) {
-                    val (relativePath, fileData) = fileInfo
-                    
-                    // Get the root folder name from the first file
-                    if (appFolderName == null) {
-                        appFolderName = relativePath.split("/").firstOrNull() ?: "application_${jsDateNow().toLong()}"
-                    }
-                    
-                    // Store in OPFS under applications/
-                    val opfsPath = "applications/$relativePath"
-                    
-                    try {
-                        OpfsService.writeFile(opfsPath, fileData)
-                        uploadedCount++
-                        
-                        val progress = ((index + 1).toFloat() / files.size * 100).toInt()
-                        progressBar?.style?.width = "$progress%"
-                        progressText?.textContent = "Uploading: $uploadedCount / ${files.size} files"
-                    } catch (e: Exception) {
-                        println("[ApplicationsListActivity] Failed to write file: $opfsPath - $e")
-                    }
-                }
-                
-                progressText?.textContent = "✓ Application added successfully! ($uploadedCount files)"
-                progressBar?.style?.width = "100%"
-                progressBar?.classList?.add("complete")
-                
-                // Reload applications after a short delay
-                scheduleRefresh()
-                
-            } catch (e: Exception) {
-                println("[ApplicationsListActivity] Error selecting folder: $e")
-                val progressText = document.getElementById("upload-progress-text") as? HTMLElement
-                progressText?.textContent = "Error: ${e.message}"
-            }
-        }
-    }
-    
-    private fun scheduleRefresh() {
-        scope.launch {
-            kotlinx.coroutines.delay(1500)
-            hideAddApplicationModal()
-            loadApplications()
-        }
-    }
-    
-    private fun onSelectFileClicked() {
-        scope.launch {
-            try {
-                println("[ApplicationsListActivity] Selecting native folder (PFF Mode)...")
-                
-                // Use Native File System API - showDirectoryPicker
-                // We pick a directory to ensure we get all related files (pff, pen, dcf, etc.)
-                val handlePromise = jsShowDirectoryPicker()
-                
-                jsAwaitPromise(handlePromise) { dirHandle ->
-                    scope.launch {
-                        try {
-                            val dirName = jsGetHandleName(dirHandle)
-                            println("[ApplicationsListActivity] Selected directory: $dirName")
-                            
-                            // Show progress
-                            val uploadStatus = document.getElementById("upload-status") as? HTMLDivElement
-                            val progressText = document.getElementById("upload-progress-text") as? HTMLElement
-                            val progressBar = document.getElementById("upload-progress-bar") as? HTMLDivElement
-                            
-                            uploadStatus?.style?.display = "block"
-                            progressText?.textContent = "Scanning local files..."
-                            progressBar?.style?.width = "0%"
-                            
-                            // Recursive scan of the handle
-                            val files = scanDirectoryHandle(dirHandle)
-                            
-                            if (files.isEmpty()) {
-                                progressText?.textContent = "No files found."
-                                return@launch
-                            }
-                            
-                            // Find PFF
-                            val pffFile = files.find { it.first.endsWith(".pff", ignoreCase = true) }
-                            if (pffFile == null) {
-                                progressText?.textContent = "No .pff file found in selected folder."
-                                return@launch
-                            }
-                            
-                            progressText?.textContent = "Importing ${files.size} files..."
-                            
-                            // Upload to OPFS under a specific "RunLocal" area or applications
-                            // We use the directory name or a timestamp to avoid collisions
-                            val destFolder = "applications/$dirName"
-                            
-                            var uploadedCount = 0
-                            for ((index, fileInfo) in files.withIndex()) {
-                                val (relPath, data) = fileInfo
-                                val opfsPath = "$destFolder/$relPath"
-                                
-                                try {
-                                    OpfsService.writeFile(opfsPath, data)
-                                    uploadedCount++
-                                    
-                                    val progress = ((index + 1).toFloat() / files.size * 100).toInt()
-                                    progressBar?.style?.width = "$progress%"
-                                } catch (e: Exception) {
-                                    println("[ApplicationsListActivity] Write error: $e")
-                                }
-                            }
-                            
-                            progressText?.textContent = "✓ Succeeded! Launching..."
-                            
-                            // Launch the PFF
-                            kotlinx.coroutines.delay(500)
-                            
-                            val pffPath = "$destFolder/${pffFile.first}"
-                            val description = readPffDescription(pffPath) ?: dirName
-                            
-                            hideAddApplicationModal()
-                            
-                            startActivity("CaseListActivity", mapOf(
-                                "filename" to pffPath,
-                                "description" to description
-                            ))
-                            
-                        } catch (e: Exception) {
-                             println("[ApplicationsListActivity] Error in native handling: $e")
-                             val progressText = document.getElementById("upload-progress-text") as? HTMLElement
-                             progressText?.textContent = "Error: ${e.message}"
-                        }
-                    }
-                }
-            } catch (e: Exception) {
-                println("[ApplicationsListActivity] Native picker cancelled or error: $e")
-            }
-        }
-    }
+        val app = document.getElementById("app") as? HTMLElement ?: return
 
-    private suspend fun scanDirectoryHandle(dirHandle: JsAny, parentPath: String = ""): List<Pair<String, ByteArray>> {
-        val result = mutableListOf<Pair<String, ByteArray>>()
-        
-        // iterate values() - returns async iterator of handles
-        val iterator = jsGetHandleValues(dirHandle)
-        val entriesPromise = jsAsyncIteratorToArray(iterator)
-        
-        // Wait for array of entries
-        var entries: JsAny? = null
-        suspendCancellableCoroutine<Unit> { cont ->
-            jsAwaitPromise(entriesPromise) { res ->
-                entries = res
-                cont.resumeWith(Result.success(Unit))
-            }
-        }
-        
-        if (entries == null) return emptyList()
-        
-        val count = jsFileListLength(entries) // Reuse list length helper for array
-        for (i in 0 until count) {
-            val entry = jsFileListItem(entries!!, i) ?: continue // Reuse item helper
-            val name = jsGetHandleName(entry)
-            
-            if (jsIsFileHandle(entry)) {
-                // Read File
-                val filePromise = jsGetFileFromHandle(entry)
-                var fileData: ByteArray? = null
-                
-                suspendCancellableCoroutine<Unit> { cont ->
-                    jsAwaitPromise(filePromise) { file ->
-                        // Read array buffer
-                        val bufferPromise = jsReadArrayBuffer(file)
-                        jsAwaitPromise(bufferPromise) { buffer ->
-                            try {
-                                fileData = arrayBufferToByteArray(buffer)
-                                cont.resumeWith(Result.success(Unit))
-                            } catch(e: Exception) { cont.resumeWith(Result.success(Unit)) }
-                        }
-                    }
-                }
-                
-                if (fileData != null) {
-                    val path = if (parentPath.isEmpty()) name else "$parentPath/$name"
-                    result.add(Pair(path, fileData!!))
-                }
-                
-            } else if (jsIsDirectoryHandle(entry)) {
-                // Recurse
-                val path = if (parentPath.isEmpty()) name else "$parentPath/$name"
-                val subFiles = scanDirectoryHandle(entry, path)
-                result.addAll(subFiles)
-            }
-        }
-        
-        return result
-    }
+        setTitle("CSEntry")
 
-    
-    private suspend fun selectFilesWithInput(input: HTMLInputElement): List<Pair<String, ByteArray>> {
-        return suspendCancellableCoroutine { cont ->
-            input.addEventListener("change", {
-                scope.launch {
-                    val result = mutableListOf<Pair<String, ByteArray>>()
-                    
-                    val files = jsGetInputFiles(input)
-                    val fileCount = jsFileListLength(files)
-                    
-                    for (i in 0 until fileCount) {
-                        val file = jsFileListItem(files!!, i) ?: continue
-                        val relativePath = jsGetRelativePath(file)
-                        
-                        try {
-                            val arrayBuffer = readFileAsBytes(file)
-                            result.add(Pair(relativePath, arrayBuffer))
-                        } catch (e: Exception) {
-                            println("[ApplicationsListActivity] Error reading file $relativePath: $e")
-                        }
-                    }
-                    
-                    cont.resumeWith(Result.success(result))
-                }
-            })
-            
-            input.addEventListener("cancel", {
-                cont.resumeWith(Result.success(emptyList()))
-            })
-            
-            input.click()
+        val list = (document.createElement("ul") as HTMLElement).styled("applications-list-view").apply {
+            id = "apps-list"
+            add(listLine("app-loading") { add(div("loading-spinner"), span(text = "Loading applications...")) })
         }
-    }
-    
-    private suspend fun readFileAsBytes(file: JsAny): ByteArray {
-        return suspendCancellableCoroutine { cont ->
-            val promise = jsReadArrayBuffer(file)
-            jsAwaitPromise(promise) { buffer ->
-                try {
-                    val byteArray = arrayBufferToByteArray(buffer)
-                    cont.resumeWith(Result.success(byteArray))
-                } catch (e: Exception) {
-                    cont.resumeWith(Result.failure(e))
-                }
-            }
+
+        val notice = div("storage-notice") {
+            setAttribute("role", "status")
+            setVisible(false)
         }
-    }
-    
-    private fun arrayBufferToByteArray(buffer: JsAny): ByteArray {
-        val uint8Array = jsArrayBufferToUint8Array(buffer)
-        val length = jsUint8ArrayLength(uint8Array)
-        val bytes = ByteArray(length)
-        for (i in 0 until length) {
-            bytes[i] = jsUint8ArrayGet(uint8Array, i).toByte()
+
+        val body = div("activity-content") {
+            add(div("applications-container") { add(notice, heading(1, "Entry Applications", "applications-title"), list) })
         }
-        return bytes
-    }
-    
-    private fun onAboutClicked() {
-        println("[ApplicationsListActivity] About clicked")
-        DialogHelper.showAbout()
-    }
-    
-    private fun onHelpClicked() {
-        println("[ApplicationsListActivity] Help clicked")
-        window.open("https://www.census.gov/data/software/cspro.html", "_blank")
-    }
-    
-    private fun onUpdateApplicationsClicked() {
-        println("[ApplicationsListActivity] Update applications clicked")
-        // TODO: Implement sync/update functionality
-        DialogHelper.showInfo("Update Applications", "Update functionality coming soon")
-    }
-    
-    private fun onSettingsClicked() {
-        println("[ApplicationsListActivity] Settings clicked")
-        // Show the settings activity
-        startActivity("SettingsActivity", null)
-    }
-    
-    private fun loadApplications() {
-        scope.launch {
-            try {
-                println("[ApplicationsListActivity] Loading applications from OPFS...")
-                
-                // Initialize OPFS
-                val opfsInitialized = OpfsService.initialize()
-                
-                applications.clear()
-                
-                // Setting for hidden applications (like Android's showHiddenApplications preference)
-                val showHiddenApplications = false // Could be loaded from preferences
-                
-                if (opfsInitialized) {
-                    // Recursive scan for all PFF files in applications/ directory
-                    val allFiles = OpfsService.listAllFiles("applications")
-                    val pffFiles = allFiles.filter { it.name.endsWith(".pff", ignoreCase = true) }
-                    
-                    for (pffFile in pffFiles) {
-                        // Parse PFF using CNPifFile (matching Android behavior)
-                        val pifFile = CNPifFile.loadAsync(pffFile.path)
-                        
-                        // Only show applications based on ShowInApplicationListing setting
-                        // This matches Android's ShouldShowInApplicationListing() logic exactly
-                        if (pifFile.isValid && pifFile.shouldShowInApplicationListing(showHiddenApplications)) {
-                            applications.add(
-                                ApplicationInfo(
-                                    filename = pffFile.path,
-                                    description = pifFile.description.trim(),
-                                    isEntryApp = pifFile.entryAppType
-                                )
-                            )
-                        } else {
-                            println("[ApplicationsListActivity] Filtered out: ${pffFile.name} (ShowInApplicationListing=${pifFile.showInApplicationListing})")
-                        }
-                    }
-                }
-                
-                // Add built-in example application from WASM Assets 
-                // Always include this as it's guaranteed to work
-                // The Simple CAPI example is embedded in the WASM virtual file system
-                // at /Assets/examples/ (see wasm-engine/src/WASM/Assets)
-                val embeddedApp = ApplicationInfo(
-                    "/Assets/examples/Simple CAPI.pff",
-                    "Simple CAPI (Embedded Demo)",
-                    true
+
+        app.clear()
+        app.add(
+            div("activity applications-list-activity") {
+                add(
+                    div("toolbar") {
+                        add(span("toolbar-title", "CSEntry"), div("toolbar-menu") { add(menuButton("Options", ::menuItems)) })
+                    },
+                    body,
                 )
-                // Add embedded app if not already present (check by description to avoid duplicates)
-                if (applications.none { it.description.contains("Embedded") }) {
-                    applications.add(0, embeddedApp) // Add at the beginning
-                }
-                
-                renderApplicationsList()
-            } catch (e: Exception) {
-                println("[ApplicationsListActivity] Error loading applications: $e")
-                showError("Failed to load applications")
+            },
+        )
+
+        content = body
+        listElement = list
+        noticeElement = notice
+
+        scope.launch {
+            try {
+                start()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                println("[ApplicationsListActivity] The applications could not be listed: ${e.describeForLog()}")
+                showFailure(e.message ?: "The applications could not be listed.")
             }
         }
     }
-    
-    private suspend fun readPffDescription(pffPath: String): String? {
-        return try {
-            val content = OpfsService.readFile(pffPath)
-            if (content != null) {
-                val text = content.decodeToString()
-                // Parse [Run Information] section for Label
-                val lines = text.lines()
-                for (line in lines) {
-                    if (line.trim().startsWith("Label=", ignoreCase = true)) {
-                        return line.substringAfter("=").trim()
-                    }
-                    if (line.trim().startsWith("Description=", ignoreCase = true)) {
-                        return line.substringAfter("=").trim()
-                    }
-                }
-            }
-            null
-        } catch (e: Exception) {
-            null
-        }
-    }
-    
-    private fun renderApplicationsList() {
-        val appsList = document.getElementById("apps-list") as? HTMLElement ?: return
-        
-        if (applications.isEmpty()) {
-            // Match Android string: app_no_valid_applications
-            appsList.innerHTML = """
-                <li class="no-apps-message">
-                    There are no applications on your device.<br>
-                    Choose "Add Application" from the menu to add one.
-                </li>
-            """.trimIndent()
+
+    private suspend fun start() {
+        if (!engine.initialize()) {
+            showFailure(engine.lastError ?: "The CSPro engine could not be loaded.")
             return
         }
-        
-        // Sort applications alphabetically by description (matching Android behavior)
-        val sortedApps = applications.sortedBy { it.description.lowercase() }
-        
-        // Android-style simple list items - just description text, no cards
-        val html = sortedApps.joinToString("") { app ->
-            """
-            <li>
-                <button class="app-list-item" data-filename="${app.filename}">
-                    ${app.description}
-                </button>
-            </li>
-            """.trimIndent()
+
+        // an application that was left without being closed
+        if (engine.isApplicationOpen()) attempt("The open application could not be closed") { engine.endApplication() }
+
+        // an application that logic asked to run next (execpff)
+        engine.takePendingPff()?.let { if (ApplicationLauncher.launch(it)) return }
+
+        ready = true
+        showStorageNotice()
+
+        val applications = showApplications()
+
+        // as on Android: a setting has a single application start by itself, once
+        if (!singleApplicationLaunched) {
+            singleApplicationLaunched = true
+
+            if (applications.size == 1 && CSProEngineService.getSystemSettingBoolean(SETTING_LAUNCH_SINGLE_APPLICATION, false)) {
+                ApplicationLauncher.launch(applications.first().pffPath)
+            }
         }
-        
-        appsList.innerHTML = html
-        
-        // Attach click listeners to list items
-        sortedApps.forEach { app ->
-            val item = appsList.querySelector("[data-filename='${app.filename}']")
-            (item as? HTMLButtonElement)?.addEventListener("click", {
-                launchApplication(app)
+    }
+
+    // ------------------------------------------------------------------------------------------------
+    // the list
+    // ------------------------------------------------------------------------------------------------
+
+    private fun listLine(className: String = "", build: HTMLElement.() -> Unit): HTMLElement =
+        (document.createElement("li") as HTMLElement).styled(className).apply(build)
+
+    private fun findApplications(): List<Application> {
+        val showHidden = Preferences.showHiddenApplications
+
+        return EngineFiles.find(EngineFiles.ROOT, ".pff")
+            .mapNotNull { path ->
+                val pff = CNPifFile.load(path)
+
+                if (pff.isValid && pff.shouldShowInApplicationListing(showHidden)) Application(path, pff.description.trim()) else null
+            }
+            .sortedBy { it.description.lowercase() }
+    }
+
+    private fun showApplications(): List<Application> {
+        val list = listElement ?: return emptyList()
+        val applications = findApplications()
+
+        list.clear()
+
+        if (applications.isEmpty()) {
+            list.add(listLine("no-apps-message") {
+                add(
+                    paragraph("There are no applications on your device."),
+                    if (canAddApplications()) paragraph("Choose \"Add Application\" from the menu to add one.") else null,
+                )
+
+                if (canAddApplications() && EngineFiles.exists(EngineFiles.EXAMPLE_PFF)) {
+                    add(button("btn btn-secondary", "Add the example application") { addExample() })
+                }
+            })
+
+            return applications
+        }
+
+        for (application in applications) {
+            list.add(listLine {
+                add(button("app-list-item", application.description) { launch(application) })
             })
         }
+
+        return applications
     }
-    
-    private fun launchApplication(app: ApplicationInfo) {
-        println("[ApplicationsListActivity] Launching ${app.filename}")
-        println("[ApplicationsListActivity] isEntryApp=${app.isEntryApp}, description=${app.description}")
-        
-        if (app.isEntryApp) {
-            println("[ApplicationsListActivity] Starting CaseListActivity...")
-            startActivity("CaseListActivity", mapOf(
-                "filename" to app.filename,
-                "description" to app.description
-            ))
-        } else {
-            println("[ApplicationsListActivity] Not an entry app - cannot launch")
+
+    private fun launch(application: Application) {
+        if (!ready || busy) return
+        ApplicationLauncher.launch(application.pffPath)
+    }
+
+    // Says so when what is done here will not be there on the next visit.
+    private fun showStorageNotice() {
+        val notice = noticeElement ?: return
+        val storage = CSEntryRuntime.storageState
+
+        notice.textContent = when {
+            !storage.available ->
+                "This browser keeps no files for this page: the applications and the data that they collect last until the page is closed."
+
+            !storage.exclusive ->
+                "CSEntry is open in another tab, which keeps the files. What is done in this tab is not kept: " +
+                    "close the other tab and load this page again."
+
+            else -> ""
         }
+
+        notice.setVisible(!storage.keepsData)
     }
-    
-    private fun onAddApplicationClicked() {
-        println("[ApplicationsListActivity] Add application clicked")
-        ActivityRouter.navigateTo("AddApplicationActivity")
-    }
-    
-    private fun showError(message: String) {
-        val appsList = document.getElementById("apps-list") as? HTMLDivElement ?: return
-        appsList.innerHTML = """
-            <div class="error-state">
-                <p class="error-message">$message</p>
-                <button id="btn-retry" class="btn btn-primary">Retry</button>
-            </div>
-        """.trimIndent()
-        
-        val btnRetry = document.getElementById("btn-retry") as? HTMLButtonElement
-        btnRetry?.addEventListener("click", {
-            loadApplications()
+
+    private fun showFailure(message: String) {
+        val list = listElement ?: return
+
+        list.clear()
+        list.add(listLine("error-state") {
+            add(
+                heading(2, "CSEntry cannot run"),
+                paragraph(message, "error-message"),
+                button("btn btn-primary", "Try again") { window.location.reload() },
+            )
         })
     }
-    
+
+    // ------------------------------------------------------------------------------------------------
+    // the menu
+    // ------------------------------------------------------------------------------------------------
+
+    private fun canAddApplications(): Boolean = CSProEngineService.getSystemSettingBoolean(MENU_ADD_APPLICATION, true)
+
+    private fun menuItems(): List<MenuItem> {
+        val items = mutableListOf<MenuItem>()
+
+        items += MenuItem("About CSEntry") { DialogHelper.showAbout() }
+
+        if (CSProEngineService.getSystemSettingBoolean(MENU_HELP, true)) {
+            items += MenuItem("Help") {
+                window.open(CSProEngineService.getSystemSettingString(SETTING_HELP_URL, DEFAULT_HELP_URL), "_blank", "noopener")
+            }
+        }
+
+        if (ready && canAddApplications()) {
+            items += MenuItem.DIVIDER
+            items += MenuItem("Add Application") { showAddDialog() }
+        }
+
+        if (CSProEngineService.getSystemSettingBoolean(MENU_SETTINGS, true)) {
+            items += MenuItem.DIVIDER
+            items += MenuItem("Settings") { if (!busy) startActivity(ActivityRouter.SETTINGS, null) }
+        }
+
+        return items
+    }
+
+    // ------------------------------------------------------------------------------------------------
+    // adding an application
+    // ------------------------------------------------------------------------------------------------
+
+    private fun addOption(iconPath: String, title: String, description: String, action: () -> Unit): HTMLElement =
+        button("add-app-option", "") { action() }.apply {
+            add(
+                icon("option-icon", iconPath, size = 48),
+                div("option-text") { add(heading(3, title), paragraph(description)) },
+            )
+        }
+
+    private fun showAddDialog() {
+        if (!ready || busy || addDialog != null) return
+
+        val bar = div("progress-bar") { id = "upload-progress-bar" }
+        val text = paragraph("").apply { id = "upload-progress-text" }
+
+        val status = div("upload-status") {
+            id = "upload-status"
+            setAttribute("role", "status")
+            setVisible(false)
+            add(div("progress-container") { add(bar) }, text)
+        }
+
+        val options = div("add-app-options") {
+            add(
+                addOption(
+                    Icons.FOLDER, "A folder of this device",
+                    "Choose the folder of a CSPro application: its .pff and .pen files, with its data and the other files that it uses.",
+                ) { addFromDevice(folder = true) },
+                addOption(
+                    Icons.FILE, "Files of this device",
+                    "Choose the files of an application together: the .pff and .pen files, and any other file that it uses.",
+                ) { addFromDevice(folder = false) },
+            )
+
+            if (EngineFiles.exists(EngineFiles.EXAMPLE_PFF)) {
+                add(addOption(Icons.ADD, "The example application", "Simple CAPI, a short questionnaire that comes with CSEntry.") { addExample() })
+            }
+        }
+
+        val dialog = div("modal-overlay") {
+            id = "add-app-modal"
+            add(
+                div("modal-dialog add-app-modal") {
+                    setAttribute("role", "dialog")
+                    setAttribute("aria-modal", "true")
+                    setAttribute("aria-label", "Add Application")
+                    add(
+                        div("modal-header") {
+                            add(heading(2, "Add Application"), iconButton("modal-close-btn", Icons.CLOSE, "Close") { closeAddDialog() })
+                        },
+                        div("modal-body") {
+                            add(
+                                paragraph(
+                                    "CSEntry runs applications that CSPro has published: a .pen file with its .pff file. " +
+                                        "They are copied to what this browser keeps for the page.",
+                                    "modal-instruction",
+                                ),
+                                options,
+                                status,
+                            )
+                        },
+                    )
+                },
+            )
+
+            // a click beside the dialog closes it
+            onClick { event -> if (event.isOn(this)) closeAddDialog() }
+            onKeyDown { event -> if (event.key == "Escape") closeAddDialog() }
+        }
+
+        progressStatus = status
+        progressBar = bar
+        progressText = text
+        addDialog = dialog
+
+        (document.querySelector(".applications-list-activity") as? HTMLElement)?.add(dialog)
+        (options.firstElementChild as? HTMLElement)?.focus()
+    }
+
+    private fun closeAddDialog() {
+        if (busy) return
+
+        addDialog?.remove()
+        addDialog = null
+        progressStatus = null
+        progressBar = null
+        progressText = null
+    }
+
+    private fun showProgress(text: String, done: Int = 0, total: Int = 0) {
+        progressStatus?.setVisible(true)
+        progressBar?.style?.width = if (total > 0) "${done * 100 / total}%" else "0%"
+        progressText?.textContent = text
+    }
+
+    // Does what adds files, with the screen out of use meanwhile, and lists the applications again.
+    private fun adding(action: suspend () -> Unit) {
+        if (!ready || busy) return
+
+        busy = true
+        content?.setInert(true)
+        (addDialog?.querySelector(".add-app-options") as? HTMLElement)?.setInert(true)
+
+        scope.launch {
+            try {
+                action()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                println("[ApplicationsListActivity] The files could not be added: ${e.describeForLog()}")
+                DialogHelper.showAlertAsync("Add Application", e.message ?: "The files could not be added.")
+            } finally {
+                busy = false
+                content?.setInert(false)
+                closeAddDialog()
+                showApplications()
+            }
+        }
+    }
+
+    private fun addFromDevice(folder: Boolean) = adding {
+        val files = EngineFiles.pickFiles(folder) ?: return@adding
+        val chosen = EngineFiles.describe(files)
+
+        if (chosen.isEmpty()) return@adding
+
+        // a folder keeps its name; files that were chosen one by one get a folder named after their PFF
+        val folderName = if (folder) {
+            chosen.first().path.substringBefore('/')
+        } else {
+            (chosen.firstOrNull { it.name.endsWith(".pff", ignoreCase = true) } ?: chosen.first()).name.substringBeforeLast('.')
+        }
+
+        val applicationFolder = "${EngineFiles.APPLICATIONS}/$folderName"
+
+        if (EngineFiles.exists(applicationFolder)) {
+            val replace = DialogHelper.showYesNoAsync(
+                "Add Application",
+                "\"$folderName\" was added before. Replace its files with the ones that you chose? " +
+                    "Its other files, such as the data that it collected, stay as they are.",
+            )
+
+            if (!replace) return@adding
+        }
+
+        showProgress("Adding ${chosen.size} file(s)...")
+
+        val result = EngineFiles.importFiles(files, if (folder) EngineFiles.APPLICATIONS else applicationFolder) { done, total ->
+            showProgress("$done of $total file(s)", done, total)
+        }
+
+        report(folderName, result)
+    }
+
+    private fun addExample() = adding {
+        val destination = "${EngineFiles.APPLICATIONS}/Simple CAPI"
+
+        if (EngineFiles.copyFolder(EngineFiles.EXAMPLE_PFF.substringBeforeLast('/'), destination) <= 0) {
+            DialogHelper.showAlertAsync("Add Application", "The example application could not be added.")
+        }
+    }
+
+    // Tells what was added, and what has to be known about it before it is run.
+    private suspend fun report(folderName: String, result: ImportResult) {
+        val lines = mutableListOf<String>()
+
+        lines += when {
+            result.written.isEmpty() -> "No file was added."
+            result.pffFiles.isEmpty() -> "${result.written.size} file(s) were added to \"$folderName\"."
+            else -> "${result.written.size} file(s) were added to \"$folderName\", with ${result.pffFiles.size} application(s)."
+        }
+
+        if (result.written.isNotEmpty()) {
+            val has = { extension: String -> result.written.any { it.endsWith(extension, ignoreCase = true) } }
+
+            if (result.pffFiles.isEmpty()) {
+                lines += "None of the files is a .pff file, which is what describes an application: no application was added to the list."
+            } else if (!has(".pen") && (has(".ent") || has(".bch"))) {
+                lines += "The files hold an application as CSPro's designer saves it. CSEntry runs the published form: " +
+                    "use \"Publish Entry Application\" in CSPro 8.1 and add the .pen file that it writes."
+            }
+        }
+
+        if (result.failed.isNotEmpty()) {
+            lines += "${result.failed.size} file(s) could not be added:\n" + result.failed.take(MAX_FAILURES_SHOWN).joinToString("\n")
+        }
+
+        if (!CSEntryRuntime.storageState.keepsData) {
+            lines += "The files last until this page is closed, because the browser does not keep them for this tab."
+        }
+
+        // an application that was added and is on the list needs no further word
+        if (lines.size > 1 || result.pffFiles.isEmpty()) {
+            DialogHelper.showAlertAsync("Add Application", lines.joinToString("\n\n"))
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------------
+    // the activity
+    // ------------------------------------------------------------------------------------------------
+
+    override fun onDestroy() {
+        scope.cancel()
+        super.onDestroy()
+    }
+
     override fun setTitle(title: String) {
         document.title = title
     }
-    
+
     override fun startActivity(activityClass: String, extras: Map<String, Any>?) {
-        // Navigate to another activity using the router
-        println("[ApplicationsListActivity] Starting activity: $activityClass")
         ActivityRouter.navigateTo(activityClass, extras)
     }
-    
-    override fun finish() {
-        onDestroy()
-        container?.innerHTML = ""
+
+    /** The first screen has none before it. */
+    override fun finish() {}
+
+    companion object {
+        // CSPro's system settings that the Android CSEntry reads for this screen
+        private const val SETTING_LAUNCH_SINGLE_APPLICATION = "CSEntry.Setting.LaunchSingleApplicationAutomatically"
+        private const val MENU_ADD_APPLICATION = "CSEntry.Menu.AddApplication"
+        private const val MENU_SETTINGS = "CSEntry.Menu.Settings"
+        private const val MENU_HELP = "CSEntry.Menu.Help"
+        private const val SETTING_HELP_URL = "CSEntry.Setting.HelpUrl"
+
+        private const val DEFAULT_HELP_URL = "https://www.census.gov/data/software/cspro/documentation/android-user-guide.html"
+
+        private const val MAX_FAILURES_SHOWN = 10
+
+        /** A single application starts by itself only when the page starts, not each time the list comes back. */
+        private var singleApplicationLaunched = false
     }
 }
-

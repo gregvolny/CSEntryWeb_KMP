@@ -1,0 +1,48 @@
+{
+  "software": "CSPro",
+  "version": 8.1,
+  "fileType": "application",
+  "type": "entry",
+  "name": "FIELD_TYPES",
+  "label": "Field Types",
+  "dictionaries": [
+    {
+      "type": "input",
+      "path": "FieldTypes.dcf",
+      "parent": "FieldTypes.fmf"
+    }
+  ],
+  "forms": [
+    "FieldTypes.fmf"
+  ],
+  "questionText": [
+    "FieldTypes.ent.qsf"
+  ],
+  "code": [
+    {
+      "type": "main",
+      "path": "FieldTypes.ent.apc"
+    }
+  ],
+  "messages": [
+    "FieldTypes.ent.mgf"
+  ],
+  "logicSettings": {
+    "version": 2.0,
+    "caseSensitive": {
+      "symbols": false
+    },
+    "actionInvoker": {
+      "accessFromExternalCaller": "promptIfNoValidAccessToken",
+      "convertResultsForLogic": true
+    }
+  },
+  "properties": {
+    "partialSave": {
+      "operatorEnabled": true
+    },
+    "showEndCaseMessage": false,
+    "htmlDialogs": true,
+    "useHtmlComponentsInsteadOfNativeVersions": false
+  }
+}

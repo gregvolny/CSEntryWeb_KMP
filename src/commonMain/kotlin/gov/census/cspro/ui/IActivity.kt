@@ -104,4 +104,11 @@ abstract class BaseActivity : IActivity {
     }
     
     abstract fun setContentView(layoutId: String)
+
+    /**
+     * The user asks to leave the screen with the Back button of the browser. Answer false to stay: the
+     * screen then leaves by itself when it is ready (after the case that is being entered is closed, for
+     * example).
+     */
+    open fun onBackPressed(): Boolean = true
 }

@@ -1,0 +1,14 @@
+diff --git a/cspro/zToolsO/ApplicationInterfaceCreator.h b/cspro/zToolsO/ApplicationInterfaceCreator.h
+index d85c98c..08ed500 100644
+--- a/cspro/zToolsO/ApplicationInterfaceCreator.h
++++ b/cspro/zToolsO/ApplicationInterfaceCreator.h
+@@ -16,7 +16,8 @@ inline cs::non_null_shared_or_raw_ptr<ApplicationInterface> ApplicationInterface
+ #elif defined(ANDROID)
+     return PlatformInterface::GetInstance()->GetApplicationInterface();
+ #elif defined(WASM)
+-    throw CSProException("WASM_TODO: create an ApplicationInterface");
++    // CSEntry for the web registers its application interface when the engine is created
++    return PlatformInterface::GetInstance()->GetApplicationInterface();
+ #else
+     static_assert(false);
+ #endif

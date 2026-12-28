@@ -1,0 +1,274 @@
+// Web Checks: the application of the web engine's tests.
+//
+// Each function is called by a page through the Action Invoker (Logic.eval, Logic.invoke) and uses one
+// service of the place where the engine runs, so that a test can see what the engine asks of its host
+// and what the logic gets back. The data entry itself is one ID and two fields.
+//
+// The engine runs the compiled application (WebChecks.pen). After a change here, compile it again with
+// the CSEntry of the same CSPro version (scripts/compile-pen.ps1).
+PROC GLOBAL
+
+numeric clicks;
+Audio backgroundRecording;
+
+// --- numbers and text, in and out
+
+function numeric AddNumbers(numeric first, numeric second)
+    AddNumbers = first + second;
+end;
+
+function string Greet(string who)
+    Greet = maketext("Hello, %s", who);
+end;
+
+function numeric CountClick()
+    inc(clicks);
+    CountClick = clicks;
+end;
+
+// --- the case that is being entered
+
+function string ReadName()
+    ReadName = strip(CHECK_NAME);
+end;
+
+function numeric ChangeName(string newName)
+    CHECK_NAME = newName;
+    ChangeName = 1;
+end;
+
+function numeric ChangeCaseLabel(string newLabel)
+    setcaselabel(WEB_CHECKS_DICT, newLabel);
+    ChangeCaseLabel = 1;
+end;
+
+// --- questions to the user
+
+function numeric AskYesNo(string questionText)
+    AskYesNo = errmsg("%s", questionText) select("Yes", continue, "No", continue);
+end;
+
+function numeric SayNumbered(string who)
+    SayNumbered = errmsg(100, who);
+end;
+
+function numeric ChooseOne(string caption)
+    ChooseOne = accept(caption, "First", "Second", "Third");
+end;
+
+function string AskText(string caption)
+    AskText = prompt(caption, "initial");
+end;
+
+function string AskSecret(string caption)
+    AskSecret = prompt(caption, "", password);
+end;
+
+function string CustomDialog(string inputText)
+    CustomDialog = htmldialog("custom-dialog.html", inputText);
+end;
+
+function numeric PickFromList(string caption)
+    List string options;
+    options.add("Alpha");
+    options.add("Beta");
+    options.add("Gamma");
+    PickFromList = options.show(caption);
+end;
+
+// --- where the engine runs
+
+function numeric ReadOperatingSystem()
+    ReadOperatingSystem = getos();
+end;
+
+function string ReadOperatingSystemName()
+    string osName;
+    getos(osName);
+    ReadOperatingSystemName = osName;
+end;
+
+function string ReadDeviceId()
+    ReadDeviceId = getdeviceid();
+end;
+
+function string ReadUserName()
+    ReadUserName = getusername();
+end;
+
+function numeric IsConnected()
+    IsConnected = connection();
+end;
+
+function string ReadOperatorId()
+    ReadOperatorId = getoperatorid();
+end;
+
+function string ReadProperty(string propertyName)
+    ReadProperty = getproperty(propertyName);
+end;
+
+function numeric ChangeProperty(string propertyName, string propertyValue)
+    setproperty(propertyName, propertyValue);
+    ChangeProperty = 1;
+end;
+
+// --- devices
+
+function numeric ReadLatitude()
+    ReadLatitude = notappl;
+
+    if gps(open) and gps(read, 5) then
+        ReadLatitude = gps(latitude);
+    endif;
+
+    gps(close);
+end;
+
+function numeric ReadLastLatitude()
+    ReadLastLatitude = notappl;
+
+    if gps(open) and gps(readlast) then
+        ReadLastLatitude = gps(latitude);
+    endif;
+
+    gps(close);
+end;
+
+function numeric PickLatitude()
+    PickLatitude = notappl;
+
+    if gps(open) and gps(select) then
+        PickLatitude = gps(latitude);
+    endif;
+
+    gps(close);
+end;
+
+function string ReadBarcode()
+    ReadBarcode = Barcode.read();
+end;
+
+function numeric CapturePhoto(string savePath)
+    Image picture;
+    CapturePhoto = 0;
+
+    if picture.takePhoto() then
+        CapturePhoto = picture.save(savePath);
+    endif;
+end;
+
+function numeric SignHere(string savePath)
+    Image picture;
+    SignHere = 0;
+
+    if picture.captureSignature() then
+        SignHere = picture.save(savePath);
+    endif;
+end;
+
+function numeric RecordSound()
+    Audio recording;
+    RecordSound = recording.recordInteractive();
+end;
+
+function numeric StartRecording()
+    StartRecording = backgroundRecording.record();
+end;
+
+function numeric StopRecording()
+    StopRecording = backgroundRecording.stop();
+end;
+
+function numeric PlaySound(string soundPath)
+    Audio recording;
+    PlaySound = notappl;
+
+    if recording.load(soundPath) then
+        PlaySound = recording.play();
+    endif;
+end;
+
+function numeric ShowMap()
+    Map checkMap;
+    checkMap.addMarker(18.5392, -72.3364);
+    ShowMap = checkMap.show();
+end;
+
+// --- other programs and pages
+
+function numeric RunCommand(string commandLine)
+    RunCommand = execsystem(commandLine);
+end;
+
+function numeric RunPff(string pffName)
+    RunPff = execpff(pffName);
+end;
+
+function numeric ShowAddress(string target)
+    ShowAddress = view(target);
+end;
+
+function numeric SetUpUserbar()
+    userbar(clear);
+    userbar(add button, "Count", CountClick);
+    userbar(show);
+    SetUpUserbar = 1;
+end;
+
+// --- a server
+
+function numeric ConnectToServer(string serverAddress)
+    ConnectToServer = syncconnect(CSWeb, serverAddress);
+end;
+
+function numeric ConnectWithLogin(string serverAddress, string loginName, string loginSecret)
+    ConnectWithLogin = syncconnect(CSWeb, serverAddress, loginName, loginSecret);
+end;
+
+function numeric SendFile(string localPath, string serverPath)
+    SendFile = syncfile(PUT, localPath, serverPath);
+end;
+
+function numeric FetchFile(string serverPath, string localPath)
+    FetchFile = syncfile(GET, serverPath, localPath);
+end;
+
+function numeric DisconnectFromServer()
+    DisconnectFromServer = syncdisconnect();
+end;
+
+// --- dates and times
+
+function numeric TimeOf(string dateTime)
+    TimeOf = timestamp(dateTime);
+end;
+
+function numeric TimeOfDate(numeric year, numeric month, numeric day, numeric hour, numeric hoursFromUtc)
+    TimeOfDate = timestamp(year, month, day, hour, utcOffset := hoursFromUtc);
+end;
+
+// --- what is kept between runs
+
+function numeric KeepSetting(string settingName, string settingValue)
+    KeepSetting = savesetting(settingName, settingValue);
+end;
+
+function string ReadSetting(string settingName)
+    ReadSetting = loadsetting(settingName);
+end;
+
+// --- the Action Invoker, from logic
+
+function string HashText(string content)
+    HashText = CS.Hash.createMd5(text := content);
+end;
+
+PROC WEB_CHECKS_FF
+
+PROC CHECK_COUNT
+
+    if CHECK_COUNT > 100 then
+        errmsg(101, 100);
+        reenter;
+    endif;

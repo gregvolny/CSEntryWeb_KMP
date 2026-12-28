@@ -1,0 +1,575 @@
+{
+  "software": "CSPro",
+  "version": 8.1,
+  "fileType": "dictionary",
+  "name": "FIELD_TYPES_DICT",
+  "labels": [
+    {
+      "text": "Field Types"
+    }
+  ],
+  "readOptimization": true,
+  "recordType": {
+    "start": 1,
+    "length": 1
+  },
+  "defaults": {
+    "decimalMark": true,
+    "zeroFill": false
+  },
+  "relativePositions": true,
+  "levels": [
+    {
+      "name": "FT_LEVEL",
+      "labels": [
+        {
+          "text": "Field Types"
+        }
+      ],
+      "ids": {
+        "items": [
+          {
+            "name": "FT_ID",
+            "labels": [
+              {
+                "text": "Case number"
+              }
+            ],
+            "contentType": "numeric",
+            "start": 2,
+            "length": 3,
+            "zeroFill": true
+          }
+        ]
+      },
+      "records": [
+        {
+          "name": "FT_REC",
+          "labels": [
+            {
+              "text": "Field Types Record"
+            }
+          ],
+          "recordType": "1",
+          "occurrences": {
+            "required": true,
+            "maximum": 1
+          },
+          "items": [
+            {
+              "name": "FT_TEXT",
+              "labels": [
+                {
+                  "text": "Text"
+                }
+              ],
+              "contentType": "alpha",
+              "length": 20
+            },
+            {
+              "name": "FT_UPPER",
+              "labels": [
+                {
+                  "text": "Upper case text"
+                }
+              ],
+              "contentType": "alpha",
+              "length": 10
+            },
+            {
+              "name": "FT_MULTILINE",
+              "labels": [
+                {
+                  "text": "Text of several lines"
+                }
+              ],
+              "contentType": "alpha",
+              "length": 120
+            },
+            {
+              "name": "FT_NUMBER",
+              "labels": [
+                {
+                  "text": "Number"
+                }
+              ],
+              "contentType": "numeric",
+              "length": 3,
+              "zeroFill": false,
+              "valueSets": [
+                {
+                  "name": "FT_NUMBER_VS1",
+                  "labels": [
+                    {
+                      "text": "Number"
+                    }
+                  ],
+                  "values": [
+                    {
+                      "labels": [
+                        {
+                          "text": "0 to 150"
+                        }
+                      ],
+                      "pairs": [
+                        {
+                          "range": [
+                            "0",
+                            "150"
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "name": "FT_DOUBLE",
+              "labels": [
+                {
+                  "text": "Twice the number"
+                }
+              ],
+              "contentType": "numeric",
+              "length": 4,
+              "zeroFill": false
+            },
+            {
+              "name": "FT_DECIMAL",
+              "labels": [
+                {
+                  "text": "Number with decimals"
+                }
+              ],
+              "contentType": "numeric",
+              "length": 7,
+              "decimals": 2,
+              "decimalMark": true,
+              "zeroFill": false
+            },
+            {
+              "name": "FT_RADIO",
+              "labels": [
+                {
+                  "text": "Radio buttons"
+                }
+              ],
+              "contentType": "numeric",
+              "length": 1,
+              "zeroFill": false,
+              "capture": {
+                "type": "radioButton"
+              },
+              "valueSets": [
+                {
+                  "name": "FT_RADIO_VS1",
+                  "labels": [
+                    {
+                      "text": "Radio buttons"
+                    }
+                  ],
+                  "values": [
+                    {
+                      "labels": [
+                        {
+                          "text": "Yes"
+                        }
+                      ],
+                      "pairs": [
+                        {
+                          "value": "1"
+                        }
+                      ]
+                    },
+                    {
+                      "labels": [
+                        {
+                          "text": "No"
+                        }
+                      ],
+                      "pairs": [
+                        {
+                          "value": "2"
+                        }
+                      ]
+                    },
+                    {
+                      "labels": [
+                        {
+                          "text": "Does not know"
+                        }
+                      ],
+                      "textColor": "#CC0000",
+                      "pairs": [
+                        {
+                          "value": "9"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "name": "FT_CHECK",
+              "labels": [
+                {
+                  "text": "Check boxes"
+                }
+              ],
+              "contentType": "alpha",
+              "length": 3,
+              "capture": {
+                "type": "checkBox"
+              },
+              "valueSets": [
+                {
+                  "name": "FT_CHECK_VS1",
+                  "labels": [
+                    {
+                      "text": "Check boxes"
+                    }
+                  ],
+                  "values": [
+                    {
+                      "labels": [
+                        {
+                          "text": "Radio"
+                        }
+                      ],
+                      "pairs": [
+                        {
+                          "value": "R"
+                        }
+                      ]
+                    },
+                    {
+                      "labels": [
+                        {
+                          "text": "Television"
+                        }
+                      ],
+                      "pairs": [
+                        {
+                          "value": "T"
+                        }
+                      ]
+                    },
+                    {
+                      "labels": [
+                        {
+                          "text": "Telephone"
+                        }
+                      ],
+                      "pairs": [
+                        {
+                          "value": "P"
+                        }
+                      ]
+                    },
+                    {
+                      "labels": [
+                        {
+                          "text": "Computer"
+                        }
+                      ],
+                      "pairs": [
+                        {
+                          "value": "C"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "name": "FT_DROP_DOWN",
+              "labels": [
+                {
+                  "text": "Drop-down list"
+                }
+              ],
+              "contentType": "numeric",
+              "length": 1,
+              "zeroFill": false,
+              "capture": {
+                "type": "dropDown"
+              },
+              "valueSets": [
+                {
+                  "name": "FT_DROP_DOWN_VS1",
+                  "labels": [
+                    {
+                      "text": "Drop-down list"
+                    }
+                  ],
+                  "values": [
+                    {
+                      "labels": [
+                        {
+                          "text": "North"
+                        }
+                      ],
+                      "pairs": [
+                        {
+                          "value": "1"
+                        }
+                      ]
+                    },
+                    {
+                      "labels": [
+                        {
+                          "text": "East"
+                        }
+                      ],
+                      "pairs": [
+                        {
+                          "value": "2"
+                        }
+                      ]
+                    },
+                    {
+                      "labels": [
+                        {
+                          "text": "South"
+                        }
+                      ],
+                      "pairs": [
+                        {
+                          "value": "3"
+                        }
+                      ]
+                    },
+                    {
+                      "labels": [
+                        {
+                          "text": "West"
+                        }
+                      ],
+                      "pairs": [
+                        {
+                          "value": "4"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "name": "FT_COMBO",
+              "labels": [
+                {
+                  "text": "Combo box"
+                }
+              ],
+              "contentType": "numeric",
+              "length": 2,
+              "zeroFill": false,
+              "capture": {
+                "type": "comboBox"
+              },
+              "valueSets": [
+                {
+                  "name": "FT_COMBO_VS1",
+                  "labels": [
+                    {
+                      "text": "Combo box"
+                    }
+                  ],
+                  "values": [
+                    {
+                      "labels": [
+                        {
+                          "text": "None"
+                        }
+                      ],
+                      "pairs": [
+                        {
+                          "value": "0"
+                        }
+                      ]
+                    },
+                    {
+                      "labels": [
+                        {
+                          "text": "One"
+                        }
+                      ],
+                      "pairs": [
+                        {
+                          "value": "1"
+                        }
+                      ]
+                    },
+                    {
+                      "labels": [
+                        {
+                          "text": "Two"
+                        }
+                      ],
+                      "pairs": [
+                        {
+                          "value": "2"
+                        }
+                      ]
+                    },
+                    {
+                      "labels": [
+                        {
+                          "text": "Three to twenty"
+                        }
+                      ],
+                      "pairs": [
+                        {
+                          "range": [
+                            "3",
+                            "20"
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "name": "FT_DATE",
+              "labels": [
+                {
+                  "text": "Date"
+                }
+              ],
+              "contentType": "numeric",
+              "length": 8,
+              "zeroFill": true,
+              "capture": {
+                "type": "date",
+                "dateFormat": "YYYYMMDD"
+              }
+            },
+            {
+              "name": "FT_MONTH",
+              "labels": [
+                {
+                  "text": "Month and year"
+                }
+              ],
+              "contentType": "numeric",
+              "length": 6,
+              "zeroFill": true,
+              "capture": {
+                "type": "date",
+                "dateFormat": "MMYYYY"
+              }
+            },
+            {
+              "name": "FT_SLIDER",
+              "labels": [
+                {
+                  "text": "Slider"
+                }
+              ],
+              "contentType": "numeric",
+              "length": 3,
+              "zeroFill": false,
+              "capture": {
+                "type": "slider"
+              },
+              "valueSets": [
+                {
+                  "name": "FT_SLIDER_VS1",
+                  "labels": [
+                    {
+                      "text": "Slider"
+                    }
+                  ],
+                  "values": [
+                    {
+                      "labels": [
+                        {
+                          "text": "0 to 100"
+                        }
+                      ],
+                      "pairs": [
+                        {
+                          "range": [
+                            "0",
+                            "100"
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "name": "FT_TOGGLE",
+              "labels": [
+                {
+                  "text": "Toggle button"
+                }
+              ],
+              "contentType": "numeric",
+              "length": 1,
+              "zeroFill": false,
+              "capture": {
+                "type": "toggleButton"
+              },
+              "valueSets": [
+                {
+                  "name": "FT_TOGGLE_VS1",
+                  "labels": [
+                    {
+                      "text": "Toggle button"
+                    }
+                  ],
+                  "values": [
+                    {
+                      "labels": [
+                        {
+                          "text": "Has a telephone"
+                        }
+                      ],
+                      "pairs": [
+                        {
+                          "value": "1"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "name": "FT_BARCODE",
+              "labels": [
+                {
+                  "text": "Barcode"
+                }
+              ],
+              "contentType": "alpha",
+              "length": 13,
+              "capture": {
+                "type": "barcode"
+              }
+            },
+            {
+              "name": "FT_LAST",
+              "labels": [
+                {
+                  "text": "Last field"
+                }
+              ],
+              "contentType": "alpha",
+              "length": 5
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

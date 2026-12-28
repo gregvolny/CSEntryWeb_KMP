@@ -1,322 +1,148 @@
-# CSEntry Web - Kotlin/Wasm + Emscripten Hybrid Architecture
+# The technical documentation of CSEntry Web
 
-## Project Overview
+CSEntry Web runs CSPro data entry applications in a browser. This folder describes how it is made, how it
+compares with CSEntry for Android, and how it is tested. To install and run the project, start with the
+[README of the repository](../README.md).
 
-This is a **complete port** of the CSEntryDroid Android application to the web using a hybrid architecture:
+The documents describe the project with CSPro 8.1.6, Kotlin 2.5.0, Gradle 9.8.1 and Emscripten 7.0.5
+(December 2026).
 
-- **Kotlin Multiplatform** for the UI and business logic layer (ported from Android)
-- **Emscripten/WebAssembly** for the existing C++ engine (already compiled in `WASM/build/`)
+## The architecture in short
 
-## Architecture
-
-```
-┌───────────────────────────────────────────────────────────────┐
-│                        WEB BROWSER                             │
-├───────────────────────────────────────────────────────────────┤
-│                                                                │
-│  ┌─────────────────────────────────────────────────────────┐ │
-│  │           Kotlin/Wasm UI Layer                          │ │
-│  │  (Ported from CSEntryDroid Activities/Fragments)        │ │
-│  │                                                          │ │
-│  │  • ApplicationsListActivity → HTML/DOM                  │ │
-│  │  • CaseListActivity → HTML/DOM                          │ │
-│  │  • EntryApplicationActivity → HTML/DOM                  │ │
-│  │  • SettingsActivity → HTML/DOM                          │ │
-│  └──────────────────────┬──────────────────────────────────┘ │
-│                         │                                     │
-│                         │ Kotlin JS Interop                   │
-│                         ▼                                     │
-│  ┌─────────────────────────────────────────────────────────┐ │
-│  │        WasmEngineInterface.kt                           │ │
-│  │  (Ported from EngineInterface.java - 851 lines)         │ │
-│  │                                                          │ │
-│  │  Replaces 100+ JNI native methods with:                 │ │
-│  │  • JavaScript interop calls                             │ │
-│  │  • Emscripten Embind bindings                           │ │
-│  │  • JSPI async operations                                │ │
-│  └──────────────────────┬──────────────────────────────────┘ │
-│                         │                                     │
-│                         │ @JsModule import                    │
-│                         ▼                                     │
-│  ┌─────────────────────────────────────────────────────────┐ │
-│  │           CSPro.js (Emscripten Glue Code)               │ │
-│  │  • Module initialization                                │ │
-│  │  • Memory management                                    │ │
-│  │  • Embind type conversions                              │ │
-│  │  • File system (FS) operations                          │ │
-│  └──────────────────────┬──────────────────────────────────┘ │
-│                         │                                     │
-│                         │ WebAssembly                         │
-│                         ▼                                     │
-│  ┌─────────────────────────────────────────────────────────┐ │
-│  │           CSPro.wasm (C++ Engine)                       │ │
-│  │  • CoreEntryEngineInterface                             │ │
-│  │  • Form rendering engine                                │ │
-│  │  • Logic interpreter                                    │ │
-│  │  • Data management                                      │ │
-│  │  • All 40+ zModules (zEngineO, zFormO, etc.)           │ │
-│  └─────────────────────────────────────────────────────────┘ │
-│                                                                │
-└────────────────────────────────────────────────────────────────┘
-```
-
-## What Was Ported
-
-### 1. Java to Kotlin Conversion
-
-**Android EngineInterface.java (851 lines) → WasmEngineInterface.kt**
-
-| Android (JNI) | Web (Emscripten) | Status |
-|---------------|------------------|---------|
-| `native long InitNativeEngineInterface()` | `CSProModuleFactory.getInstance()` | ✅ Done |
-| `native boolean InitApplication(pffFilename)` | `csproModule.InitApplication().await()` | ✅ Done |
-| `native void NextField()` | `csproModule.NextField().await()` | ✅ Done |
-| `native void PrevField()` | `csproModule.PrevField().await()` | ✅ Done |
-| `native boolean InsertCase(position)` | `csproModule.InsertCase(position).await()` | ✅ Done |
-| `native void SetAndroidEnvironmentVariables(...)` | `csproModule.SetEnvironmentVariables(...).await()` | ✅ Done |
-| ... 95+ more native methods | ... corresponding async calls | 🔄 In Progress |
-
-###  2. Android UI to Web UI Conversion
-
-**Activities/Fragments → HTML/DOM**
-
-| Android | Web | Status |
-|---------|-----|---------|
-| `ApplicationsListActivity.kt` | HTML list with CSS Grid | ⏳ Todo |
-| `CaseListActivity.kt` | HTML table/cards | ⏳ Todo |
-| `EntryApplicationActivity.kt` | Canvas + DOM inputs | ⏳ Todo |
-| `AboutActivity.kt` | HTML dialog | ⏳ Todo |
-| `SettingsActivity.kt` | HTML form | ⏳ Todo |
-| 160+ XML layouts | HTML templates | ⏳ Todo |
-
-### 3. Android APIs to Web APIs
-
-| Android API | Web API | Implementation |
-|-------------|---------|----------------|
-| `Context`, `Application` | Window, Document | `WasmPlatformServices.kt` |
-| `SharedPreferences` | `localStorage` | ✅ Done |
-| `File` API | IndexedDB / OPFS | ✅ Done |
-| `AccountManager` | Form input | ✅ Done |
-| `MediaScannerConnection` | N/A (not needed) | ✅ Done |
-| GPS (`LocationManager`) | `navigator.geolocation` | ✅ Done |
-| Bluetooth | `navigator.bluetooth` | ✅ Done |
-| Camera | `navigator.mediaDevices` | ⏳ Todo |
-
-### 4. JNI to Emscripten Bridge
-
-**Android:**
-```java
-// Java calls into C++
-private native boolean InitApplication(long ref, String pffFilename);
-
-// JNI implementation (AndroidEngineInterface.cpp)
-JNIEXPORT jboolean JNICALL 
-Java_gov_census_cspro_engine_EngineInterface_InitApplication(
-    JNIEnv* env, jobject obj, jlong ref, jstring pffFilename) {
-    // Call C++ engine
-    return engineInterface->InitApplication(filename);
-}
-```
-
-**Web:**
-```kotlin
-// Kotlin/Wasm calls JavaScript
-suspend fun openApplication(pffFilename: String): Boolean {
-    return csproModule.InitApplication(pffFilename).await()
-}
-
-// JavaScript interop declaration
-@JsModule("./wasm/CSProAndroid.js")
-external interface CSProWasmModule {
-    fun InitApplication(pffPath: String): Promise<Boolean>
-}
-
-// C++ exposed via Emscripten Embind (WebWASMBindings.cpp - NEW!)
-bool InitApplication(std::string pffFilename) {
-    if (!g_engineInterface) return false;
-    CString csPffFilename(pffFilename.c_str());
-    return g_engineInterface->InitApplication(csPffFilename);
-}
-
-EMSCRIPTEN_BINDINGS(cspro_android_engine) {
-    function("InitApplication", &InitApplication);
-}
-```
-
-**Key Change:** Using **Android C++ codebase** instead of MFC codebase for WASM:
-- **Source:** `CSEntryDroid/app/src/main/jni/src/`
-- **Entry point:** `AndroidEngineInterface.cpp` + `WebApplicationInterface.cpp`
-- **Bindings:** `WebWASMBindings.cpp` (replaces JNI with Embind)
-- **Build:** See `cspro-dev/cspro/CSEntryDroid/app/src/main/jni/BUILD_WASM.md`
-- **Why:** Android C++ is cleaner, mobile-ready, actively maintained (not legacy MFC)
-
-## Project Structure
+One page holds two WebAssembly programs and the JavaScript between them.
 
 ```
-CSEntryWeb_KMP/
-├── build.gradle.kts                  # Kotlin Multiplatform build config
-├── settings.gradle.kts               # Gradle settings
-├── package.json                      # Node.js dependencies
-├── server.js                         # Express server
-│
-├── src/
-│   ├── commonMain/kotlin/            # Platform-independent code
-│   │   └── gov/census/cspro/
-│   │       ├── data/                 # Data models (CaseSummary, FieldNote)
-│   │       ├── engine/               # Engine interfaces
-│   │       └── platform/             # Platform abstraction
-│   │
-│   └── wasmJsMain/kotlin/            # Web-specific implementations
-│       └── gov/census/cspro/
-│           ├── Main.kt               # Entry point
-│           ├── engine/
-│           │   └── WasmEngineInterface.kt  # 851-line port of EngineInterface.java
-│           ├── platform/
-│           │   ├── CSProWasmModule.kt      # Emscripten bindings
-│           │   └── WasmPlatformServices.kt # Web APIs
-│           └── ui/
-│               └── CSEntryApp.kt     # Main UI controller
-│
-├── public/                           # Static web assets
-│   ├── index.html                    # Main HTML page
-│   ├── css/
-│   │   └── main.css                  # Styles
-│   └── wasm-ui/                      # Kotlin/Wasm output (generated)
-│       ├── csentry-web.mjs           # Kotlin/Wasm module
-│       └── csentry-web.wasm          # Kotlin/Wasm binary
-│
-└── cspro-dev/cspro/
-    ├── WASM/build/                   # Pre-built Emscripten output
-    │   ├── CSPro.js                  # Emscripten glue code
-    │   ├── CSPro.wasm                # C++ engine binary
-    │   └── CSPro.data                # Embedded assets
-    │
-    └── CSEntryDroid/                 # Android source (reference)
-        └── app/src/main/
-            ├── java/gov/census/cspro/
-            │   └── engine/
-            │       └── EngineInterface.java  # Original Java (851 lines)
-            ├── jni/src/                      # JNI C++ bridge (63 files)
-            └── res/layout/                   # XML layouts (160+ files)
+ public/index.html
+ ┌───────────────────────────────────────────────────────────────────────────────────────┐
+ │  The screens                                  The host                                │
+ │  Kotlin compiled to WebAssembly               JavaScript: wasm/csentry-host.js        │
+ │  csentry-web.js, csentry-web.wasm             dialogs, frames, GPS, camera, servers   │
+ │  (from src/)                                                                          │
+ │        │                                             ▲                                │
+ │        │ calls 115 functions                         │ is asked for 70 services       │
+ │        ▼                                             │                                │
+ │  The CSPro engine                                                                     │
+ │  CSPro's C++ compiled to WebAssembly: wasm/csentryKMP.js, .wasm, .data                │
+ │        │                                                                              │
+ │        │ reads and writes files in memory                                             │
+ │        ▼                                                                              │
+ │  wasm/csentry-storage.js  copies those files to and from the browser's storage (OPFS) │
+ └───────────────────────────────────────────────────────────────────────────────────────┘
+ sw.js, the service worker, serves the engine's files to the pages that the engine shows,
+ and keeps the site's own files for use without a network.
 ```
 
-## Building the Project
+- **The engine** is the same C++ code that CSEntry for Windows and Android run. It reads the application,
+  runs its logic, checks the values, and reads and writes the data files. It draws nothing.
+- **The screens** show what the engine gives them: the list of applications, the list of cases, the fields of
+  the current page, the case tree. They hand the values that the user entered to the engine, and the engine
+  says which page comes next.
+- **The host** does for the engine what the Java application does on Android: it shows the engine's dialogs
+  and pages in frames, reads the GPS, takes pictures, records audio, and makes the requests to servers.
+- **The storage** keeps what the engine writes. The engine works on a file system in memory, and the
+  storage copies the changed files to the browser's storage for the site, and back when the page is opened.
 
-### Prerequisites
+The engine has one thread. When it has to wait for the user or for a server, it suspends its WebAssembly
+stack with JavaScript Promise Integration and continues when the host's Promise settles. That is why the
+site needs Chrome or Edge 137, Firefox 153, Safari 27, or a later version. Because the engine uses no
+threads, the site needs no cross-origin isolation headers from its server.
 
-- **JDK 17+** (for Kotlin/Wasm compilation)
-- **Node.js 18+** (for server and build tools)
-- **Gradle 8.5+** (for Kotlin Multiplatform)
+### How the page starts
 
-### Build Steps
+1. `csentry-config.js` sets the options of the installation (`window.CSEntryOptions`).
+2. `wasm/csentryKMP-loader.js` checks that the browser can run the engine, creates the host, loads the
+   engine, registers the service worker, and puts back the files that the browser keeps. Then it creates the
+   engine's interface (`new Module.CSProEngine()`) and publishes `window.CSEntry`, which holds the module, the
+   engine, the host and the storage. `window.CSEntryReady` is a Promise of the same object.
+3. `csentry-web.js` starts the Kotlin program. `Main.kt` waits for the engine and opens the first screen, the
+   list of applications. From there the screens take turns (`ui/ActivityRouter.kt`).
 
-1. **Install dependencies:**
-```powershell
-cd "c:\Users\Admin\OneDrive\Documents\Github\CSEntry Web App\CSEntryWeb_KMP"
-npm install
-```
+## The documents
 
-2. **Build Kotlin/Wasm:**
-```powershell
-.\gradlew wasmJsBrowserDistribution
-```
+### To find your way
 
-This compiles Kotlin code to WebAssembly and outputs:
-- `build/dist/wasmJs/productionExecutable/csentry-web.mjs`
-- `build/dist/wasmJs/productionExecutable/csentry-web.wasm`
+| Document | What it tells you |
+|---|---|
+| [README of the repository](../README.md) | What the project does and does not do, what it needs, how to build, run and test it. |
+| [FILE_ORGANIZATION.md](FILE_ORGANIZATION.md) | Where things are: the folders, the files of the application, what is built from what. |
+| [PORTING_VERIFICATION_SUMMARY.md](PORTING_VERIFICATION_SUMMARY.md) | The state of the port on one page: what is covered, what is not, and the numbers. |
 
-3. **Copy to public directory:**
-```powershell
-.\gradlew copyWasmToPublic
-```
+### Reference
 
-4. **Start the server:**
-```powershell
-npm start
-```
+| Document | What it tells you |
+|---|---|
+| [ENGINE_API.md](ENGINE_API.md) | Every function that the engine offers to the page, with its arguments, its result and its rules. |
+| [ENGINE_HOST_API.md](ENGINE_HOST_API.md) | Every service that the engine asks of the page, and what the page of this project does for each. |
+| [README of `wasm-engine`](../wasm-engine/README.md) | How the engine is fetched, patched, built and tested. |
 
-Server runs at: **http://localhost:3002**
+### How the parts work
 
-## How It Works
+| Document | What it tells you |
+|---|---|
+| [WASM_INTERFACE_FUNCTIONS_REPORT.md](WASM_INTERFACE_FUNCTIONS_REPORT.md) | How the engine and the page talk to each other, and how a call can wait. |
+| [WASM_KMP_ENGINE_INTERFACE_VERIFICATION.md](WASM_KMP_ENGINE_INTERFACE_VERIFICATION.md) | How the Kotlin screens call the engine, and which functions they use. |
+| [OPFS_AND_UI_COMPLIANCE_VERIFICATION.md](OPFS_AND_UI_COMPLIANCE_VERIFICATION.md) | How the data is kept in the browser, and how the screens are built. |
+| [SQLITE_AND_DIALOG_CHANGES.md](SQLITE_AND_DIALOG_CHANGES.md) | The database and the dialogs, which are now the engine's own. |
+| [KOTLIN_MULTIPLATFORM_COMPLIANCE_REPORT.md](KOTLIN_MULTIPLATFORM_COMPLIANCE_REPORT.md) | How the Kotlin project is set up, and which features of Kotlin for the web it uses. |
+| [GRADLE_CONFIGURATION_VERIFICATION.md](GRADLE_CONFIGURATION_VERIFICATION.md) | The Gradle build of the screens, and what each task produces. |
 
-### Initialization Sequence
+### Compared with CSEntry for Android
 
-1. **Browser loads `index.html`**
-2. **`index.html` loads `csentry-web.mjs`** (Kotlin/Wasm module)
-3. **`Main.kt` executes:**
-   - Initializes `CSProModuleFactory` → loads `CSPro.js` (Emscripten)
-   - `CSPro.js` loads `CSPro.wasm` (C++ engine)
-   - Creates `WasmEngineInterface` (ported from Android)
-   - Creates `WasmPlatformServices` (Web APIs)
-   - Mounts `CSEntryApp` UI to DOM
+| Document | What it tells you |
+|---|---|
+| [ANDROID_TO_KMP_PORTING_REPORT.md](ANDROID_TO_KMP_PORTING_REPORT.md) | How each part of the Android application is carried over, and the 128 native functions with the web function of each. |
+| [TRANSLATION_VERIFICATION.md](TRANSLATION_VERIFICATION.md) | The 236 source files of the Android application, package by package, and where the work of each is done. |
+| [CSPro_Logic_Functions_ActionInvoker_Report.md](CSPro_Logic_Functions_ActionInvoker_Report.md) | What logic functions and the 208 actions of the Action Invoker do in a browser. |
 
-### Data Entry Flow
+### What was checked
 
-```
-User clicks "Load Application"
-    ↓
-CSEntryApp.loadApplication()
-    ↓
-WasmEngineInterface.openApplication("/Assets/examples/Simple CAPI.pff")
-    ↓
-csproModule.InitApplication(pffPath).await()
-    ↓
-CSPro.js → CSPro.wasm (C++ InitApplication)
-    ↓
-C++ parses PFF, loads DIC/FRM files
-    ↓
-Returns success to Kotlin
-    ↓
-UI updates: "Application loaded"
-```
+| Document | What it tells you |
+|---|---|
+| [PORTING_VERIFICATION_REPORT.md](PORTING_VERIFICATION_REPORT.md) | The tests and checks: how to run them, what they cover, what they do not, and their results. |
+| [SOURCE_VERIFICATION_REPORT.md](../wasm-engine/SOURCE_VERIFICATION_REPORT.md) of `wasm-engine` | Where the engine's source comes from, what is changed in it, and how to check that the built engine comes from it. |
+| [MISSING_FILES_ANALYSIS.md](MISSING_FILES_ANALYSIS.md) | The files that the update removed, the Kotlin files that are compiled and not used, and the features that are not there. |
 
-## Key Differences from Android
+## Which document answers which question
 
-| Aspect | Android | Web |
-|--------|---------|-----|
-| **Language** | Java + Kotlin | Kotlin (transpiled to JS) |
-| **UI** | XML layouts + Activities | HTML/CSS + DOM |
-| **Native Bridge** | JNI (63 .cpp files) | Embind + JS interop |
-| **Threading** | Android threads + Handler | Coroutines + JSPI |
-| **File System** | Android File API | IndexedDB / OPFS |
-| **Permissions** | AndroidManifest.xml | Browser prompts |
-| **Lifecycle** | onCreate/onResume/onPause | DOMContentLoaded/visibility |
+| Question | Document |
+|---|---|
+| Does CSEntry Web do what my application needs? | [README of the repository](../README.md), then [PORTING_VERIFICATION_SUMMARY.md](PORTING_VERIFICATION_SUMMARY.md) |
+| Does this logic function or this action work in a browser? | [CSPro_Logic_Functions_ActionInvoker_Report.md](CSPro_Logic_Functions_ActionInvoker_Report.md) |
+| I want to run the engine in a page of my own. | [ENGINE_API.md](ENGINE_API.md) and [ENGINE_HOST_API.md](ENGINE_HOST_API.md) |
+| I want to change a screen. | [FILE_ORGANIZATION.md](FILE_ORGANIZATION.md), then [WASM_KMP_ENGINE_INTERFACE_VERIFICATION.md](WASM_KMP_ENGINE_INTERFACE_VERIFICATION.md) |
+| I want to build the engine, or update it to a newer CSPro. | [README of `wasm-engine`](../wasm-engine/README.md) |
+| Where is the data, and can it be lost? | [OPFS_AND_UI_COMPLIANCE_VERIFICATION.md](OPFS_AND_UI_COMPLIANCE_VERIFICATION.md) |
+| Where did this Android class go? | [TRANSLATION_VERIFICATION.md](TRANSLATION_VERIFICATION.md) |
+| A file that I knew is gone. | [MISSING_FILES_ANALYSIS.md](MISSING_FILES_ANALYSIS.md) |
+| How do I know that it works? | [PORTING_VERIFICATION_REPORT.md](PORTING_VERIFICATION_REPORT.md) |
 
-## Current Status
+## How the documents are kept right
 
-✅ **Completed:**
-- Kotlin Multiplatform project structure
-- Build configuration (build.gradle.kts)
-- WasmEngineInterface.kt (ported 851-line EngineInterface.java)
-- CSProWasmModule.kt (Emscripten bindings)
-- WasmPlatformServices.kt (Web APIs)
-- Data models (CaseSummary, FieldNote, ValuePair)
-- Basic UI framework (CSEntryApp.kt)
-- Node.js server (Express)
+Four lists are too long to keep right by reading, so they are records in `wasm-engine/api/`, and scripts
+compare them with the code:
 
-🔄 **In Progress:**
-- Completing all 100+ engine methods in WasmEngineInterface
-- Porting Activities to HTML/DOM UI
-- Converting XML layouts to HTML templates
+| Record | Holds | Compared with |
+|---|---|---|
+| `engine-calls.json` | the 115 functions that the engine offers to the page | the built engine, which the record is written from |
+| `host-methods.json` | the 70 services that the engine asks of the page | the sources of the port, which the record is written from |
+| `actions.json` | the 208 actions of the Action Invoker | the engine's own script for pages, which the record is written from |
+| `android-interface.json` | the 128 native functions of CSEntry for Android, with the web function of each | the JNI sources of CSPro, when the check is given their folder. The record is kept by hand. |
 
-⏳ **Todo:**
-- Port Messenger.java (engine ↔ UI communication)
-- Port remaining Activities (15+ files)
-- Convert 160+ XML layouts to HTML
-- Implement form rendering with Canvas
-- Add camera/media capture
-- Full integration testing
+`npm run check:engine` runs these comparisons, and one more, of the documents with the records
+(`wasm-engine/scripts/check-api-docs.mjs`):
 
-## Testing
+- [ENGINE_API.md](ENGINE_API.md) and [ENGINE_HOST_API.md](ENGINE_HOST_API.md) are written by hand, because
+  each row says what a function does. The check fails when a function or a service of the records has no row,
+  when a row names one that the records do not have, or when a function's kind is not the one of the record.
+- The tables between `<!-- generated:... -->` and `<!-- /generated -->` in
+  [ANDROID_TO_KMP_PORTING_REPORT.md](ANDROID_TO_KMP_PORTING_REPORT.md) and
+  [CSPro_Logic_Functions_ActionInvoker_Report.md](CSPro_Logic_Functions_ActionInvoker_Report.md) are made
+  from the records. The check fails when they differ, and
+  `node wasm-engine/scripts/check-api-docs.mjs --write` makes them again.
 
-```powershell
-# Start development server
-npm start
+Counts of tests and sizes of files are written by hand, and are those of the update named at the top.
 
-# Access application
-# Open http://localhost:3002 in Chrome 109+ or Edge 109+
-```
-
-## License
-
-See LICENSE.md in cspro-dev directory.
+Three reports are also here as PDF, made from the Markdown files of the same name:
+`ANDROID_TO_KMP_PORTING_REPORT.pdf`, `CSPro_Logic_Functions_ActionInvoker_Report.pdf` and
+`WASM_INTERFACE_FUNCTIONS_REPORT.pdf`. The Markdown file is the source. After changing one, make the PDF files
+again with `npm install` and `npm run docs:pdf` (`make-pdfs.mjs`), which turns the links into links to GitHub.

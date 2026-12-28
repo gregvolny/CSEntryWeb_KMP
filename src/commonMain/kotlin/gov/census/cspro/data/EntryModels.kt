@@ -316,7 +316,11 @@ data class CDEField(
     var numericValue: Double? = null,
     var alphaValue: String? = null,
     var selectedIndex: Int = -1,
-    var checkedIndices: IntArray = IntArray(0)
+    var checkedIndices: IntArray = IntArray(0),
+
+    // What the engine needs to go to the field: its symbol and its occurrence in each dimension
+    val symbol: Int = 0,
+    val indexes: List<Int> = listOf(0, 0, 0)
 ) {
     /**
      * Get responses as list of pairs (for backward compatibility)

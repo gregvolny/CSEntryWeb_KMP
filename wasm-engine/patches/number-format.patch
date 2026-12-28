@@ -1,0 +1,21 @@
+diff --git a/cspro/zToolsO/Varfuncs.cpp b/cspro/zToolsO/Varfuncs.cpp
+index 8f121ea..ab9b5a6 100644
+--- a/cspro/zToolsO/Varfuncs.cpp
++++ b/cspro/zToolsO/Varfuncs.cpp
+@@ -127,6 +127,16 @@ void dvaltochar_original( double value, csprochar *buf, int len, int dec, bool b
+          oss.setf(std::ostringstream::showpoint);
+          oss << value;
+          std::string s =  oss.str();
++#ifdef WASM
++        // CSEntry for the web: a number with more digits than the field has is written with an exponent,
++        // and the place of its decimal point is then not the number of its digits, which is what _ecvt
++        // gives. Such a number does not fit the field, as on Windows, and is not cut down to its first digits.
++        if( s.find('e') != std::string::npos )
++        {
++            _tmemset( buf, '*', len );
++            return;
++        }
++#endif
+         std::wstring wstr(s.begin(),s.end());
+         dpos = wstr.find('.');
+         sign = wstr.find('-');

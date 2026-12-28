@@ -1,919 +1,723 @@
 package gov.census.cspro.ui
 
 import gov.census.cspro.data.CDEField
+import gov.census.cspro.data.CaseTreeNode
 import gov.census.cspro.data.EntryPage
+import gov.census.cspro.data.PffStartModeParameter
 import gov.census.cspro.engine.CSProEngineService
 import gov.census.cspro.engine.EngineEventListener
-import gov.census.cspro.engine.dialogs.CSProDialogManager
-import gov.census.cspro.engine.events.WasmEventBridge
-// DialogHelper is in the same package
+import gov.census.cspro.util.attempt
+import gov.census.cspro.util.describeForLog
 import kotlinx.browser.document
 import kotlinx.browser.window
-import kotlinx.coroutines.CoroutineExceptionHandler
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
-import kotlin.js.JsAny
-import org.w3c.dom.HTMLButtonElement
-import org.w3c.dom.HTMLDivElement
 import org.w3c.dom.HTMLElement
-import org.w3c.dom.events.Event
-
-// ActionInvoker (web mode) message helpers
-// Note: These receive the PARSED message data object, not the raw event (see jsSetupMessageListener)
-
-@JsFun("(data) => (data && data.type !== undefined) ? String(data.type) : ''")
-private external fun jsGetWindowMessageType(data: JsAny): String
-
-@JsFun("(data) => (data && data.requestId !== undefined) ? Number(data.requestId) : 0")
-private external fun jsGetActionRequestId(data: JsAny): Int
-
-@JsFun("(data) => (data && data.method !== undefined) ? String(data.method) : ''")
-private external fun jsGetActionMethod(data: JsAny): String
-
-@JsFun("(data) => data ? data.args : null")
-private external fun jsGetActionArgs(data: JsAny): JsAny?
-
-// CSPro HTML dialogs (CSProDialogManager) push a synthetic history entry with { csproDialog: <id> }.
-@JsFun("() => { try { const s = window.history && window.history.state; return !!(s && s.csproDialog); } catch(e) { return false; } }")
-private external fun jsHasOpenCsproDialogInHistory(): Boolean
-
-@JsFun("() => { try { window.history.back(); } catch(e) {} }")
-private external fun jsHistoryBack(): Unit
-
-// For shim messages: get actionCode (numeric) and convert to method name
-@JsFun("(data) => (data && data.actionCode !== undefined) ? Number(data.actionCode) : 0")
-private external fun jsGetActionCode(data: JsAny): Int
-
-@JsFun("(requestId, result, error) => ({ type:'cspro-action-response', requestId: requestId, result: result, error: error })")
-private external fun jsMakeActionResponse(requestId: Int, result: String?, error: String?): JsAny
-
-@JsFun("(method, args) => JSON.stringify({ action: method, arguments: args || {} })")
-private external fun jsBuildActionInvokerMessage(method: String, args: JsAny?): String
-
-// Global variables for message source storage and response posting
-@JsFun("(source, message) => { try { if (source && source.postMessage) { source.postMessage(message, '*'); return true; } } catch (e) {} return false; }")
-private external fun jsPostMessage(source: JsAny?, message: JsAny): Boolean
-
-@JsFun("() => window.__csproLastMessageSource || null")
-private external fun jsGetLastMessageSource(): JsAny?
-
-// Setup message listener in pure JavaScript - this avoids WASM interop issues with MessageEvent
-// The callback receives the data object directly, not the raw event
-@JsFun("""(callback) => {
-    window.addEventListener('message', function(event) {
-        // Store the source for potential responses
-        window.__csproLastMessageSource = event.source;
-        
-        const data = event.data;
-        if (!data || typeof data !== 'object') {
-            return;
-        }
-        
-        // Call the Kotlin callback with the data object
-        callback(data);
-    });
-    console.log('[EntryActivity] Message listener installed via JavaScript');
-}""")
-private external fun jsSetupMessageListener(callback: (JsAny) -> Unit)
-
-// Map action codes to method names (matching CSEntryWeb capi-renderer.js)
-private fun actionCodeToMethodName(actionCode: Int): String {
-    return when (actionCode) {
-        50799 -> "Logic.eval"
-        44034 -> "Logic.getSymbol"
-        22923 -> "Logic.getSymbolValue"
-        41927 -> "Logic.invoke"
-        65339 -> "Logic.updateSymbolValue"
-        60265 -> "UI.closeDialog"
-        57200 -> "UI.getInputData"
-        62732 -> "UI.setDisplayOptions"
-        48073 -> "UI.alert"
-        31133 -> "UI.alert"  // Alternative code
-        41655 -> "UI.showDialog"
-        49835 -> "UI.showDialog"  // Alternative code
-        37688 -> "File.copy"
-        23568 -> "File.readBytes"
-        43700 -> "File.readLines"
-        29118 -> "File.readText"
-        63893 -> "File.writeBytes"
-        55855 -> "File.writeLines"
-        60631 -> "File.writeText"
-        20380 -> "Path.createDirectory"
-        36724 -> "Path.getDirectoryListing"
-        59076 -> "Path.getPathInfo"
-        62012 -> "Path.selectFile"
-        35645 -> "Path.showFileDialog"
-        36421 -> "Sqlite.close"
-        31287 -> "Sqlite.exec"
-        55316 -> "Sqlite.open"
-        40839 -> "Sqlite.rekey"
-        11276 -> "execute"
-        13052 -> "registerAccessToken"
-        else -> "action_$actionCode"
-    }
-}
 
 /**
- * Web equivalent of Android's EntryActivity
- * Main data entry screen with questionnaire and navigation
- * 
- * Mirrors Android CSEntryDroid UI exactly, including the collapsible navigation sidebar
- * and bottom navigation bar.
+ * The entry screen: one case is entered here, from the first field that the engine gives to the end of the
+ * case. This is the counterpart of the Android CSEntry's EntryActivity.
+ *
+ * The engine decides everything about the path through the case. The screen shows the page that the engine
+ * is on and, for each thing that the user asks for, hands over what is typed in the fields
+ * ([QuestionnaireFragment.applyFieldValues]) and asks the engine for it: the next field, the previous one,
+ * a field of the case tree, a note, a partial save, a stop. The engine answers with the page that it led
+ * to; no page means that the case has ended, and the screen gives way to the case list.
+ *
+ * The engine asks its own questions on the way (error messages, the choices of logic, the question what to
+ * do with a case that is closed unfinished) through the page host, so this screen has no dialogs for those.
  */
 class EntryActivity : BaseActivity(), EngineEventListener {
-    private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
-        println("[EntryActivity] Coroutine exception: $throwable")
-        throwable.printStackTrace()
-    }
-    private val scope = CoroutineScope(SupervisorJob() + exceptionHandler)
+
+    private val scope = MainScope()
+    private val engine = CSProEngineService.getInstance()
+
     private var container: HTMLElement? = null
-    private var engineService: CSProEngineService? = null
-    
-    private var questionnaireFragment: QuestionnaireFragment? = null
-    private var navigationFragment: NavigationFragment? = null
-    
-    private var pffFilename: String? = null
+    private var titleElement: HTMLElement? = null
+    private var sidebar: HTMLElement? = null
+    private var footer: HTMLElement? = null
+    private var userbarStrip: HTMLElement? = null
+    private var noteButton: HTMLElement? = null
+    private var treeButton: HTMLElement? = null
+    private var questionnaire: QuestionnaireFragment? = null
+    private var navigation: NavigationFragment? = null
+
+    private var pffPath = ""
     private var startMode: String? = null
-    private var caseId: String? = null
-    private var casePosition: Double = -1.0
-    private var isEngineInitialized = false
-    private var hasShownNullPageError = false
-    private var isFinishing = false  // Guard against multiple finish() calls
-    
+    private var casePosition = Double.NaN
+    private var levelIndex = 0
+
+    /** A case is being entered. */
+    private var started = false
+
+    /** The engine is doing something that this screen asked for; nothing else is asked meanwhile. */
+    private var busy = false
+
+    /** The engine asked for the page to be shown again while it was busy: whether it has a movement waiting. */
+    private var refreshWaiting: Boolean? = null
+
+    /** The screen is being left. */
+    private var leaving = false
+
+    private var navigationControlsShown = true
+    private var caseTreeShown = true
+
+    // ------------------------------------------------------------------------------------------------
+    // the screen
+    // ------------------------------------------------------------------------------------------------
+
     override fun onCreate() {
         super.onCreate()
-        
-        // Get parameters from extras (set by ActivityRouter)
-        pffFilename = getStringExtra("filename") ?: "Unknown.pff"
-        startMode = getStringExtra("startMode") ?: "Add"
-        caseId = getStringExtra("caseId")
-        casePosition = getDoubleExtra("casePosition", -1.0)
-        
+
+        pffPath = getStringExtra(EXTRA_FILENAME) ?: ""
+        startMode = getStringExtra(EXTRA_START_MODE)
+        casePosition = getDoubleExtra(EXTRA_CASE_POSITION, Double.NaN)
+        levelIndex = getDoubleExtra(EXTRA_LEVEL_INDEX, 0.0).toInt()
+
         setContentView("entry_activity")
     }
-    
+
     override fun setContentView(layoutId: String) {
-        container = document.getElementById("app") as? HTMLElement
-        
-        if (container == null) {
-            println("[EntryActivity] Container not found")
-            return
-        }
-        
-        render()
-        initializeEngineAndStartEntry()
-    }
-    
-    private fun render() {
-        container?.innerHTML = """
-            <div class="activity entry-activity">
-                <!-- Toolbar - Mirrors Android exactly -->
-                <div class="toolbar">
-                    <button id="btn-toggle-nav" class="toolbar-nav-btn" title="Navigation">
-                        <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
-                            <path d="M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z"/>
-                        </svg>
-                    </button>
-                    <span id="entry-title" class="toolbar-title">CSEntry</span>
-                    <div class="toolbar-menu">
-                        <button id="btn-edit-note" class="toolbar-action-btn" title="Edit Note">
-                            <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
-                                <path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04c.39-.39.39-1.02 0-1.41l-2.34-2.34c-.39-.39-1.02-.39-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/>
-                            </svg>
-                        </button>
-                        <button id="btn-save" class="toolbar-action-btn" title="Save">
-                            <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
-                                <path d="M17 3H5c-1.11 0-2 .9-2 2v14c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V7l-4-4zm-5 16c-1.66 0-3-1.34-3-3s1.34-3 3-3 3 1.34 3 3-1.34 3-3 3zm3-10H5V5h10v4z"/>
-                            </svg>
-                        </button>
-                        <!-- Options Menu Button -->
-                        <div class="dropdown-menu-container">
-                            <button id="btn-options-menu" class="toolbar-action-btn" title="Options">
-                                <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
-                                    <path d="M12 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"/>
-                                </svg>
-                            </button>
-                            <div id="options-dropdown" class="dropdown-menu hidden">
-                                <button class="dropdown-item" data-action="partial-save">Save Partial</button>
-                                <button class="dropdown-item" data-action="review-notes">Review Notes</button>
-                                <button class="dropdown-item" data-action="advance-to-end">Advance to End</button>
-                                <div class="dropdown-divider"></div>
-                                <button class="dropdown-item" data-action="toggle-nav-controls">Hide Navigation Controls</button>
-                                <button class="dropdown-item" data-action="toggle-casetree">Hide Case Tree</button>
-                                <div class="dropdown-divider"></div>
-                                <button class="dropdown-item" data-action="view-questionnaire">View Questionnaire</button>
-                                <button class="dropdown-item" data-action="help">Help</button>
-                            </div>
-                        </div>
-                        <button id="btn-close" class="toolbar-action-btn" title="Close">
-                            <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
-                                <path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/>
-                            </svg>
-                        </button>
-                    </div>
-                </div>
-                
-                <!-- Main Content Area -->
-                <div class="activity-content entry-content">
-                    <!-- Collapsible Navigation Sidebar (Case Tree) -->
-                    <aside id="navigation-sidebar" class="navigation-sidebar">
-                        <div id="navigation-fragment"></div>
-                    </aside>
-                    
-                    <!-- Main Questionnaire Area -->
-                    <main class="questionnaire-area">
-                        <div id="questionnaire-fragment"></div>
-                    </main>
-                </div>
-                
-                <!-- Footer Navigation Bar -->
-                <footer class="entry-footer">
-                    <button id="btn-prev-field" class="btn-nav">← Previous</button>
-                    <div class="field-progress-dots"></div>
-                    <button id="btn-next-field" class="btn-nav">Next →</button>
-                </footer>
-            </div>
-        """.trimIndent()
-        
-        initializeFragments()
-        attachEventListeners()
-    }
-    
-    private fun initializeFragments() {
-        questionnaireFragment = QuestionnaireFragment().apply {
-            activity = this@EntryActivity
-            onAttach()
-            onCreateView()
-            onViewCreated()
-            
-            setOnFieldChangeListener { field, value ->
-                onFieldValueChanged(field, value)
-            }
+        val app = document.getElementById("app") as? HTMLElement ?: return
+        container = app
 
-            setOnFieldFocusListener { field ->
-                onFieldFocused(field)
-            }
+        val title = span("toolbar-title", "CSEntry") { id = "entry-title" }
+        val strip = div("userbar") { setVisible(false) }
+        val tree = (document.createElement("aside") as HTMLElement).styled("navigation-sidebar").apply {
+            id = "navigation-sidebar"
+            add(div { id = "navigation-fragment" })
         }
-        
-        navigationFragment = NavigationFragment().apply {
-            activity = this@EntryActivity
-            onAttach()
-            onCreateView()
-            onViewCreated()
-        }
-    }
-    
-    private fun attachEventListeners() {
-        val btnToggleNav = document.getElementById("btn-toggle-nav") as? HTMLButtonElement
-        val btnEditNote = document.getElementById("btn-edit-note") as? HTMLButtonElement
-        val btnSave = document.getElementById("btn-save") as? HTMLButtonElement
-        val btnOptionsMenu = document.getElementById("btn-options-menu") as? HTMLButtonElement
-        val btnClose = document.getElementById("btn-close") as? HTMLButtonElement
-        val btnPrevField = document.getElementById("btn-prev-field") as? HTMLButtonElement
-        val btnNextField = document.getElementById("btn-next-field") as? HTMLButtonElement
-        val optionsDropdown = document.getElementById("options-dropdown") as? HTMLElement
-        
-        btnToggleNav?.addEventListener("click", {
-            toggleNavigationSidebar()
-        })
-        
-        btnEditNote?.addEventListener("click", {
-            toggleEditNote()
-        })
-        
-        btnSave?.addEventListener("click", {
-            saveCase()
-        })
-        
-        // Options menu toggle
-        btnOptionsMenu?.addEventListener("click", { e ->
-            e.stopPropagation()
-            optionsDropdown?.classList?.toggle("hidden")
-        })
-        
-        // Close dropdown when clicking outside
-        document.addEventListener("click", {
-            optionsDropdown?.classList?.add("hidden")
-        })
-        
-        // Options menu items
-        val menuItems = optionsDropdown?.querySelectorAll(".dropdown-item")
-        if (menuItems != null) {
-            for (i in 0 until menuItems.length) {
-                val item = menuItems.item(i) as? HTMLElement ?: continue
-                val action = item.getAttribute("data-action") ?: continue
-                item.addEventListener("click", { e ->
-                    e.stopPropagation()
-                    optionsDropdown?.classList?.add("hidden")
-                    handleMenuAction(action)
-                })
-            }
-        }
-        
-        btnClose?.addEventListener("click", {
-            finish()
-        })
-        
-        btnPrevField?.addEventListener("click", {
-            moveToPreviousField()
-        })
-        
-        btnNextField?.addEventListener("click", {
-            moveToNextField()
-        })
-        
-        // Handle ActionInvoker web-mode requests from sandboxed question-text iframes.
-        // This handles two message formats:
-        // 1. 'cspro-action-request' from action-invoker.js (method + args) - PRIMARY
-        // 2. 'cspro-action' and 'cspro-action-async' from inline QSF shim (actionCode + args)
-        //
-        // NOTE: QSF functions (endRoster, moveToField, advance, runLogic) now execute CSPro
-        // logic directly via ActionInvoker (Logic.eval/Logic.invoke) in QuestionTextJsBridge,
-        // mirroring Android's CSProJavaScriptInterface behavior. No event dispatching needed.
-        //
-        // IMPORTANT: We use jsSetupMessageListener to install the listener in pure JavaScript.
-        // This avoids WASM interop issues where event.toJsReference() loses MessageEvent properties.
-        // The callback receives the data object directly, already extracted from event.data.
-        setupMessageHandler()
-    }
-    
-    private fun setupMessageHandler() {
-        jsSetupMessageListener { data: JsAny ->
-            val messageType = jsGetWindowMessageType(data)
-            
-            // Handle QSF shim messages: cspro-action and cspro-action-async
-            if (messageType == "cspro-action" || messageType == "cspro-action-async") {
-                val isAsync = messageType == "cspro-action-async"
-                val requestId = jsGetActionRequestId(data)
-                val actionCode = jsGetActionCode(data)
-                val args = jsGetActionArgs(data)
-                val source = jsGetLastMessageSource()
-                
-                val method = actionCodeToMethodName(actionCode)
-                println("[EntryActivity] QSF Shim ${if (isAsync) "async" else "sync"} action: code=$actionCode, method=$method, requestId=$requestId")
-                
-                scope.launch {
-                    try {
-                        // For logic actions, apply the current UI values first (matches native behavior).
-                        if (method.startsWith("Logic.")) {
-                            applyCurrentFieldValues()
-                        }
+        val note = iconButton("toolbar-action-btn", Icons.NOTE, "Edit Field Note") { editFieldNote(null) }
+        val treeToggle = iconButton("toolbar-nav-btn", Icons.MENU, "Case tree") { toggleCaseTree() }
 
-                        val service = engineService ?: throw IllegalStateException("Engine not initialized")
-                        val message = jsBuildActionInvokerMessage(method, args)
-                        println("[EntryActivity] QSF Shim message: $message")
-                        val result = service.actionInvokerProcessMessage(
-                            webControllerKey = 1,
-                            listener = null,
-                            message = message,
-                            async = isAsync,
-                            calledByOldCSProObject = false
+        val bottom = (document.createElement("footer") as HTMLElement).styled("entry-footer").apply {
+            add(
+                button("btn btn-secondary btn-nav", "\u2190 Previous") { previousField() }.apply { id = "btn-prev-field" },
+                button("btn btn-primary btn-nav", "Next \u2192") { nextField() }.apply { id = "btn-next-field" },
+            )
+        }
+
+        app.clear()
+        app.add(
+            div("activity entry-activity") {
+                add(
+                    div("toolbar") {
+                        add(
+                            treeToggle,
+                            title,
+                            div("toolbar-menu") {
+                                add(
+                                    note,
+                                    iconButton("toolbar-action-btn", Icons.SAVE, "Partial Save") { partialSave() }.apply { id = "btn-save" },
+                                    menuButton("Options", ::menuItems),
+                                    iconButton("toolbar-action-btn", Icons.CLOSE, "Close") { requestStop() }.apply { id = "btn-close" },
+                                )
+                            },
                         )
+                    },
+                    strip,
+                    div("activity-content entry-content") {
+                        add(
+                            tree,
+                            (document.createElement("main") as HTMLElement).styled("questionnaire-area").apply {
+                                id = "questionnaire-fragment"
+                            },
+                        )
+                    },
+                    bottom,
+                )
+            },
+        )
 
-                        println("[EntryActivity] QSF Shim result: $result")
-                        
-                        // Send response back for async calls
-                        if (isAsync && requestId > 0) {
-                            jsPostMessage(source, jsMakeActionResponse(requestId, result, null))
-                        }
-                        
-                        // Refresh page after logic actions to reflect any state changes
-                        if (method.startsWith("Logic.")) {
-                            refreshPage()
-                        }
-                    } catch (t: Throwable) {
-                        println("[EntryActivity] QSF Shim error: ${t.message}")
-                        if (isAsync && requestId > 0) {
-                            jsPostMessage(source, jsMakeActionResponse(requestId, null, t.message ?: "Action failed"))
-                        }
-                    }
-                }
-                return@jsSetupMessageListener
-            }
-            
-            // Handle original action-invoker.js messages: cspro-action-request
-            if (messageType != "cspro-action-request") return@jsSetupMessageListener
+        titleElement = title
+        userbarStrip = strip
+        sidebar = tree
+        footer = bottom
+        noteButton = note
+        treeButton = treeToggle
 
-            val requestId = jsGetActionRequestId(data)
-            val method = jsGetActionMethod(data)
-            val args = jsGetActionArgs(data)
-            val source = jsGetLastMessageSource()
-
-            println("[EntryActivity] ActionInvoker request: method=$method, requestId=$requestId")
-
-            scope.launch {
-                try {
-                    // For logic actions, apply the current UI values first (matches native behavior).
-                    if (method.startsWith("Logic.")) {
-                        applyCurrentFieldValues()
-                    }
-
-                    val service = engineService ?: throw IllegalStateException("Engine not initialized")
-                    val message = jsBuildActionInvokerMessage(method, args)
-                    println("[EntryActivity] ActionInvoker message: $message")
-                    val result = service.actionInvokerProcessMessage(
-                        webControllerKey = 1,
-                        listener = null,
-                        message = message,
-                        async = true,
-                        calledByOldCSProObject = false
-                    )
-
-                    println("[EntryActivity] ActionInvoker result: $result")
-                    jsPostMessage(source, jsMakeActionResponse(requestId, result, null))
-                } catch (t: Throwable) {
-                    println("[EntryActivity] ActionInvoker error: ${t.message}")
-                    jsPostMessage(source, jsMakeActionResponse(requestId, null, t.message ?: "Action failed"))
-                }
-            }
+        questionnaire = QuestionnaireFragment().apply {
+            activity = this@EntryActivity
+            onAttach()
+            onCreateView()
+            onViewCreated()
+            onAdvanceRequested = { nextField() }
+            onEditNoteRequested = { field -> editFieldNote(field) }
         }
-    }
-    
-    private fun handleMenuAction(action: String) {
-        when (action) {
-            "partial-save" -> saveCase()
-            "review-notes" -> reviewNotes()
-            "advance-to-end" -> advanceToEnd()
-            "toggle-nav-controls" -> toggleNavigationControls()
-            "toggle-casetree" -> toggleCaseTree()
-            "view-questionnaire" -> viewQuestionnaire()
-            "help" -> showHelp()
+
+        navigation = NavigationFragment().apply {
+            activity = this@EntryActivity
+            onAttach()
+            onCreateView()
+            onViewCreated()
+            onFieldChosen = { node -> goToField(node) }
+            onCloseRequested = { showCaseTree(false) }
         }
-    }
-    
-    private fun toggleEditNote() {
-        DialogHelper.showInfo("Edit Note", "Field note editing is not yet implemented.")
-    }
-    
-    private fun reviewNotes() {
-        // TODO: Implement full notes review functionality
-        DialogHelper.showInfo("Review Notes", "Field notes review will be available in a future update.")
-    }
-    
-    private fun advanceToEnd() {
+
+        questionnaire?.showMessage("Opening the case...")
+
         scope.launch {
             try {
-                applyCurrentFieldValues()
-                engineService?.advanceToEnd()
-                refreshPage()
-                updateNavigationTree()
-            } catch (e: Exception) {
-                DialogHelper.showError("Error", "Failed to advance: ${e.message}")
+                begin()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                println("[EntryActivity] The case could not be started: ${e.describeForLog()}")
+                fail(e.message ?: "The case could not be started.")
             }
         }
     }
-    
-    private var navControlsVisible = true
-    
-    private fun toggleNavigationControls() {
-        val footer = document.querySelector(".entry-footer") as? HTMLElement
-        if (navControlsVisible) {
-            footer?.style?.display = "none"
-            navControlsVisible = false
-            // Update menu item text
-            updateMenuItemText("toggle-nav-controls", "Show Navigation Controls")
-        } else {
-            footer?.style?.display = "flex"
-            navControlsVisible = true
-            updateMenuItemText("toggle-nav-controls", "Hide Navigation Controls")
-        }
-    }
-    
-    private var caseTreeVisible = true
-    
-    private fun toggleCaseTree() {
-        val sidebar = document.getElementById("navigation-sidebar") as? HTMLElement
-        if (caseTreeVisible) {
-            sidebar?.classList?.add("collapsed")
-            caseTreeVisible = false
-            updateMenuItemText("toggle-casetree", "Show Case Tree")
-        } else {
-            sidebar?.classList?.remove("collapsed")
-            caseTreeVisible = true
-            updateMenuItemText("toggle-casetree", "Hide Case Tree")
-        }
-    }
-    
-    private fun updateMenuItemText(action: String, newText: String) {
-        val menuItem = document.querySelector("[data-action='$action']") as? HTMLElement
-        menuItem?.textContent = newText
-    }
-    
-    private fun viewQuestionnaire() {
-        scope.launch {
-            try {
-                // Open the native CSPro questionnaire viewer (ported HTML/JS) in an iframe dialog.
-                // The viewer will fetch content via ActionInvoker (Application.getQuestionnaireContentAsync).
-                val width = (window.innerWidth * 0.95).toInt().coerceAtLeast(320)
-                val height = (window.innerHeight * 0.90).toInt().coerceAtLeast(200)
 
-                val input = buildJsonObject {
-                    put("drawFrame", true)
-                    put("showLanguageBar", true)
-                    put("flatRosters", false)
-                    put("maxRosterOcc", 0)
-                    put("printAllValueSets", false)
-                    put("printQuestionnaire", false)
-                }
+    // ------------------------------------------------------------------------------------------------
+    // starting and ending the case
+    // ------------------------------------------------------------------------------------------------
 
-                CSProDialogManager.showDialog("../questionnaire-view/index.html", input, width, height)
-            } catch (e: Exception) {
-                println("[EntryActivity] viewQuestionnaire error: ${e.message}")
-                e.printStackTrace()
-                DialogHelper.showError("Error", "Failed to load questionnaire: ${e.message}")
-            }
-        }
-    }
-    
-    private fun showHelp() {
-        DialogHelper.showInfo("Help", "CSEntry Web Help\n\nFor assistance, please refer to the CSPro documentation at:\nhttps://www.census.gov/data/software/cspro.html")
-    }
-    
-    private fun toggleNavigationSidebar() {
-        val sidebar = document.getElementById("navigation-sidebar")
-        sidebar?.classList?.toggle("open")
-    }
-    
-    private fun initializeEngineAndStartEntry() {
-        scope.launch {
-            try {
-                println("[EntryActivity] Initializing engine...")
-                
-                engineService = CSProEngineService.getInstance()
-                val initialized = engineService?.initialize() ?: false
-                
-                if (!initialized) {
-                    showError("Failed to initialize CSPro engine")
-                    return@launch
-                }
-                
-                engineService?.addListener(this@EntryActivity)
-                
-                val pff = pffFilename
-                if (!pff.isNullOrEmpty()) {
-                    val opened = engineService?.openApplication(pff) ?: false
-                    if (opened) {
-                        // Set window title from application
-                        val title = engineService?.getWindowTitle() ?: "CSEntry"
-                        setTitle(title)
-                        
-                        // Handle start mode (Add, Modify, View)
-                        // Based on Android EntryEngineMessage.kt:
-                        // - "Add" with no casePosition: calls start() to begin new case
-                        // - "Modify": calls modifyCase(casePosition)
-                        // - "Insert": calls insertCase(casePosition)
-                        println("[EntryActivity] Start mode: $startMode, caseId: $caseId, casePosition: $casePosition")
-                        val started = when (startMode) {
-                            "Add" -> {
-                                // For Add mode, use start() to begin a new case
-                                // (Android: engineInterface.start() when no case position given)
-                                println("[EntryActivity] Calling start() for Add mode")
-                                engineService?.start() ?: false
-                            }
-                            "Modify" -> {
-                                // Use the actual case position from extras
-                                println("[EntryActivity] Calling modifyCase($casePosition) for Modify mode")
-                                if (casePosition >= 0) {
-                                    engineService?.modifyCase(casePosition) ?: false
-                                } else {
-                                    // Fallback: if no position, start new case
-                                    println("[EntryActivity] No valid case position, falling back to start()")
-                                    engineService?.start() ?: false
-                                }
-                            }
-                            "View" -> {
-                                // For view mode, use modifyCase with actual position
-                                println("[EntryActivity] Calling modifyCase($casePosition) for View mode")
-                                if (casePosition >= 0) {
-                                    engineService?.modifyCase(casePosition) ?: false
-                                } else {
-                                    println("[EntryActivity] No valid case position for View mode")
-                                    false
-                                }
-                            }
-                            else -> {
-                                println("[EntryActivity] Calling start() for default mode")
-                                engineService?.start() ?: false
-                            }
-                        }
-                        
-                        println("[EntryActivity] started = $started")
-                        
-                        if (started) {
-                            isEngineInitialized = true
-                            println("[EntryActivity] Calling refreshPage()...")
-                            refreshPage()
-                            println("[EntryActivity] Calling updateNavigationTree()...")
-                            updateNavigationTree()
-                            println("[EntryActivity] Initialization complete")
-                        } else {
-                            showError("Failed to start data entry")
-                        }
-                    } else {
-                        showError("Failed to open application: $pff")
-                    }
-                }
-            } catch (e: Exception) {
-                println("[EntryActivity] Init error: $e")
-                showError("Error: ${e.message}")
-            }
-        }
-    }
-    
-    private fun showError(message: String) {
-        DialogHelper.showError("Error", message)
-    }
+    private suspend fun begin() {
+        // nothing else is asked of the engine while the case starts
+        setBusy(true)
 
-    private suspend fun refreshPage() {
-        if (!isEngineInitialized) return
-
-        val service = engineService ?: return
-        val page = service.getCurrentPage(processPossibleRequests = true)
-        if (page != null) {
-            hasShownNullPageError = false
-            questionnaireFragment?.displayPage(page)
+        if (!engine.initialize()) {
+            fail(engine.lastError ?: "The CSPro engine could not be loaded.")
             return
         }
 
-        // If the engine reports no current page, treat it as a terminal/transition state.
-        // This can happen after EndGroup/EndRoster or at end-of-flow.
-        val stopCode = service.getStopCode()
-        if (stopCode != 0) {
-            println("[EntryActivity] refreshPage: engine returned null page; stopCode=$stopCode -> finishing activity")
-            finish()
+        // the case list opened the application; it is opened here when this screen is reached another way
+        if (!engine.isApplicationOpen() || engine.applicationPath != pffPath) {
+            if (engine.isApplicationOpen()) engine.endApplication()
+
+            if (!engine.openApplication(pffPath)) {
+                fail("There was an error and CSEntry could not open ${pffPath.substringAfterLast('/')}.")
+                return
+            }
+        }
+
+        setTitle(engine.getApplicationDescription().ifEmpty { "CSEntry" })
+
+        engine.addListener(this)
+        engine.beforePageMessage = { questionnaire?.applyFieldValues() }
+
+        val error = startCase()
+
+        if (error != null) {
+            fail(error.ifEmpty { "There was an error and CSEntry could not open ${engine.getApplicationDescription()}." })
             return
         }
 
-        if (!hasShownNullPageError) {
-            hasShownNullPageError = true
-            println("[EntryActivity] refreshPage: engine returned null page (stopCode=0)")
-            showError("Unable to display current page (engine returned no page).")
-        }
-    }
-    
-    private suspend fun updateNavigationTree() {
-        if (!isEngineInitialized) return
-        
-        val caseTree = engineService?.getCaseTree()
-        if (caseTree != null) {
-            navigationFragment?.updateCaseTree(listOf(caseTree))
-        }
-    }
-    
-    private fun saveCase() {
-        scope.launch {
-            try {
-                if (isEngineInitialized) {
-                    engineService?.savePartial()
-                    println("[EntryActivity] Case saved (partial)")
-                    DialogHelper.showSuccess("Save", "Case saved successfully")
-                }
-            } catch (e: Exception) {
-                DialogHelper.showError("Save Failed", "Failed to save: ${e.message}")
-            }
-        }
-    }
-    
-    /**
-     * Apply ALL current field values from the UI to the engine.
-     * Mirrors Android's applyCurrentFieldValues() -> QuestionnaireFragment.applyCurrentFieldValues()
-     * -> QuestionWidget.save() -> copyResponseToField() which sets values on CDEField native objects.
-     * 
-     * In KMP, since CDEField is a data class (not JNI-backed), we use setFieldValueByName()
-     * to push values to the engine.
-     * 
-     * This MUST be called before nextField()/previousField() navigation so the engine
-     * has the current UI values when it runs postproc validation.
-     */
-    private suspend fun applyCurrentFieldValues(): Boolean {
-        val pageValues = questionnaireFragment?.getPageFieldValues() ?: emptyList()
-        if (pageValues.isEmpty()) return false
-
-        // Set each field value in the engine (mirrors copyResponseToField's native setter calls)
-        for ((field, value) in pageValues) {
-            if (field.isReadOnly || field.isProtected) continue
-            engineService?.setFieldValueByName(field.name, value)
-        }
-        return true
-    }
-    
-    /**
-     * Move to next field - mirrors Android EntryActivity.initiateFieldMovement(NEXT_FIELD)
-     * 
-     * Android pattern:
-     * 1. applyCurrentFieldValues() - saves all UI values to engine via CDEField native setters
-     * 2. SendEntryEngineMessage(NEXT_FIELD) -> EngineInterface.getInstance().NextField()
-     * 
-     * IMPORTANT: In the KMP/WASM implementation, Android's CDEField is JNI-backed - setting
-     * values immediately syncs to native memory. Here we use setFieldValueAndAdvance() which:
-     * 1. Sets the raw value on CDEField::m_data (preserving empty/blank correctly)
-     * 2. Calls NextField(TRUE) which saves and runs CSPro validation logic
-     * 
-     * This ensures ID item validation and errmsg work correctly.
-     */
-    private fun moveToNextField() {
-        scope.launch {
-            try {
-                if (isEngineInitialized) {
-                    // Get the current field's value from the UI
-                    val currentFieldValue = questionnaireFragment?.getCurrentFieldValue()
-                    
-                    if (currentFieldValue != null) {
-                        val (field, value) = currentFieldValue
-                        println("[EntryActivity] moveToNextField: current field=${field.name}, value='$value'")
-                        
-                        // For block pages with multiple fields, save all OTHER field values first
-                        val pageValues = questionnaireFragment?.getPageFieldValues() ?: emptyList()
-                        for ((pageField, pageValue) in pageValues) {
-                            if (pageField.isReadOnly || pageField.isProtected) continue
-                            // Skip the current field - it will be saved via setFieldValueAndAdvance
-                            if (pageField.name == field.name) continue
-                            engineService?.setFieldValueByName(pageField.name, pageValue)
-                        }
-                        
-                        // Use setFieldValueAndAdvance for the current field
-                        // This properly saves the value (including empty/blank) and runs CSPro validation
-                        println("[EntryActivity] moveToNextField: calling setFieldValueAndAdvance with value='$value'")
-                        engineService?.setFieldValueAndAdvance(value)
-                    } else {
-                        // Fallback: just call nextField if no current field value
-                        println("[EntryActivity] moveToNextField: no current field, calling nextField()")
-                        engineService?.nextField()
-                    }
-                    
-                    // Refresh UI with new page state
-                    refreshPage()
-                    updateNavigationTree()
-                }
-            } catch (e: Exception) {
-                println("[EntryActivity] Error moving to next field: $e")
-            }
-        }
-    }
-    
-    /**
-     * Move to previous field - mirrors Android EntryActivity.initiateFieldMovement(PREVIOUS_FIELD)
-     * 
-     * Android pattern:
-     * 1. applyCurrentFieldValues() - saves all UI values to engine
-     * 2. SendEntryEngineMessage(PREVIOUS_FIELD) -> EngineInterface.getInstance().PreviousField()
-     */
-    private fun moveToPreviousField() {
-        scope.launch {
-            try {
-                if (isEngineInitialized) {
-                    // Step 1: Save all UI field values to the engine
-                    applyCurrentFieldValues()
-                    
-                    // Step 2: Tell the engine to move to previous field
-                    println("[EntryActivity] moveToPreviousField: calling previousField()")
-                    engineService?.previousField()
-                    
-                    // Step 3: Refresh UI with new page state
-                    refreshPage()
-                    updateNavigationTree()
-                }
-            } catch (e: Exception) {
-                println("[EntryActivity] Error moving to previous field: $e")
-            }
-        }
-    }
-    
-    /**
-     * Called when a field value is changed in the UI (e.g., radio button click, dropdown selection).
-     * Following Android pattern: this should NOT automatically advance.
-     * The value is stored in the UI and will be saved when Next/Previous is clicked.
-     * 
-     * Auto-advance only happens if autoAdvanceOnSelectionFlag is true (controlled by CSPro settings).
-     */
-    private fun onFieldValueChanged(field: CDEField, value: String) {
-        scope.launch {
-            try {
-                if (isEngineInitialized) {
-                    println("[EntryActivity] Field ${field.name} changed to '$value'")
-
-                    // Persist by name without altering engine navigation state.
-                    // This avoids corrupting the current page pointer for DisplayTogether blocks.
-                    engineService?.setFieldValueByName(field.name, value)
-
-                    // Check if auto-advance is enabled (matches Android behavior)
-                    val autoAdvance = engineService?.getAutoAdvanceOnSelectionFlag() ?: false
-                    if (autoAdvance) {
-                        println("[EntryActivity] Auto-advance enabled, advancing to next field")
-                        engineService?.setFieldValueAndAdvance(value)
-                        refreshPage()
-                        updateNavigationTree()
-                    }
-                    // Otherwise, the value stays in the UI and will be saved when Next is clicked
-                }
-            } catch (e: Exception) {
-                println("[EntryActivity] Error handling field change: $e")
-            }
-        }
+        started = true
+        warnBeforeLeavingPage(true)
+        applyApplicationOptions()
+        complete(currentPageOrNull())
     }
 
-    private fun onFieldFocused(field: CDEField) {
-        // Focus tracking for debugging/UI only
-        // Do NOT perform engine navigation on focus - this can corrupt state
-        println("[EntryActivity] Field focused: ${field.name}")
-    }
-    
-    // EngineEventListener implementation
-    override fun onRefreshPage() {
-        if (!isResumed) return
-        scope.launch {
-            refreshPage()
-            updateNavigationTree()
+    /**
+     * Starts the case as the case list asked, or as the PFF says when the case list named no case: the
+     * rules of the Android CSEntry. Gives null when a case is being entered, or what to tell the user;
+     * an empty text when the engine has not said why it did not start.
+     */
+    private suspend fun startCase(): String? {
+        var mode = startMode
+        var position = casePosition
+        var level = levelIndex
+
+        // "Add" without a position is the case list's New Case
+        if (position.isNaN() && mode != MODE_ADD) {
+            val pffStartMode = engine.queryPffStartMode()
+
+            when (pffStartMode.action) {
+                PffStartModeParameter.ADD_NEW_CASE -> {
+                    mode = MODE_ADD
+                    level = pffStartMode.levelIndex
+                }
+
+                PffStartModeParameter.MODIFY_CASE -> {
+                    mode = MODE_MODIFY
+                    position = pffStartMode.modifyCasePosition
+                }
+
+                PffStartModeParameter.MODIFY_ERROR ->
+                    return "The case specified for modifying, ${engine.getStartCaseKey()}, was not located in the data file."
+
+                PffStartModeParameter.START_LEVEL_ERROR -> return pffStartMode.errorMessage.ifEmpty { START_MODE_MISSING }
+
+                else -> return START_MODE_MISSING
+            }
         }
+
+        val caseStarted = when (mode) {
+            // an add that names a case opens that case
+            MODE_ADD -> if (position.isNaN()) engine.start(level) else engine.modifyCase(position)
+            MODE_INSERT -> engine.insertCase(position, level)
+            MODE_MODIFY -> engine.modifyCase(position)
+            else -> return START_MODE_MISSING
+        }
+
+        return if (caseStarted) null else ""
     }
-    
-    override fun onError(message: String) {
-        DialogHelper.showError("Engine Error", message)
+
+    // what the application says about the screen
+    private fun applyApplicationOptions() {
+        navigation?.systemControlled = engine.isSystemControlled()
+
+        // a setting can fix whether the Previous and Next buttons are shown
+        when (CSProEngineService.getSystemSettingString(SETTING_SHOW_NAVIGATION_CONTROLS, "").lowercase()) {
+            "no", "false", "0" -> showNavigationControls(false)
+            else -> showNavigationControls(true)
+        }
+
+        val treeAllowed = engine.getShowCaseTreeFlag()
+        treeButton?.setVisible(treeAllowed)
+        showCaseTree(treeAllowed && window.innerWidth >= WIDTH_WITH_CASE_TREE)
     }
-    
-    override fun onApplicationClosed() {
-        // Only respond if we're the active/resumed activity
-        if (!isResumed) return
+
+    /** Tells the user why the case could not be entered and goes back. */
+    private suspend fun fail(message: String) {
+        if (leaving) return
+
+        DialogHelper.showAlertAsync("Application Startup Error", message)
+        leave()
+    }
+
+    /**
+     * The end of the case: the engine writes the case if it is complete and the data file is kept. The case
+     * list decides what comes next.
+     */
+    private suspend fun endCase() {
+        if (leaving) return
+
+        leaving = true
+        started = false
+        setBusy(true)
+
+        attempt("The case could not be closed") { engine.stopCase() }
+
+        leave()
+    }
+
+    private fun leave() {
+        leaving = true
+        started = false
+        warnBeforeLeavingPage(false)
         finish()
     }
-    
-    override fun onCaseListUpdated() {
-        scope.launch { updateNavigationTree() }
+
+    // ------------------------------------------------------------------------------------------------
+    // what the engine is asked for
+    // ------------------------------------------------------------------------------------------------
+
+    /**
+     * Hands the entries of the page to the engine, has it do something, and shows the page that it is on
+     * afterwards. Nothing happens while the engine is busy with an earlier request.
+     *
+     * With [entriesMustBeValues], an entry that cannot be a value at all (an unfinished number) stops the
+     * request and is pointed out; otherwise such an entry is left out.
+     *
+     * With [keepsThePage], the request does not move (a note, a save): when the engine is still on the
+     * fields that are shown, only their notes are shown again, and the form is not built anew.
+     *
+     * The action gives the page that the engine is on afterwards; no page means that the case has ended.
+     */
+    private fun perform(entriesMustBeValues: Boolean = false, keepsThePage: Boolean = false, action: suspend () -> EntryPage?) {
+        if (!started || busy || leaving) return
+
+        val refused = questionnaire?.applyFieldValues()
+
+        if (refused != null && entriesMustBeValues) {
+            questionnaire?.focusField(refused)
+            DialogHelper.showAlert(refused.label, "What is entered here is not a value that the field can hold.")
+            return
+        }
+
+        setBusy(true)
+
+        scope.launch {
+            val page = try {
+                action()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                println("[EntryActivity] The engine reported an error: ${e.describeForLog()}")
+                DialogHelper.showAlertAsync("CSEntry", e.message ?: "The engine reported an error.")
+                currentPageOrNull()
+            }
+
+            complete(page, keepsThePage)
+        }
+    }
+
+    // shows where the engine is after a request, with what it was asked meanwhile carried out first
+    private suspend fun complete(page: EntryPage?, keepsThePage: Boolean = false) {
+        var shown = page
+        var keep = keepsThePage
+
+        while (true) {
+            val movementWaiting = refreshWaiting ?: break
+            refreshWaiting = null
+
+            if (movementWaiting) {
+                processRequests()
+                keep = false
+            }
+
+            shown = currentPageOrNull()
+        }
+
+        if (keep && shown != null && showsSameFields(shown)) {
+            questionnaire?.updateNotes(shown)
+            updateNoteButton()
+        } else {
+            showPage(shown)
+        }
+
+        if (!leaving) setBusy(false)
+    }
+
+    private fun currentPageOrNull(): EntryPage? = runCatching { engine.getCurrentPage() }.getOrNull()
+
+    // Has the engine carry out what logic asked for from a page of the form; an error is told like any other.
+    private suspend fun processRequests() {
+        try {
+            engine.processPossibleRequests()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            println("[EntryActivity] The engine reported an error: ${e.describeForLog()}")
+            DialogHelper.showAlertAsync("CSEntry", e.message ?: "The engine reported an error.")
+        }
+    }
+
+    private suspend fun showPage(page: EntryPage?) {
+        if (page == null) {
+            // the end of the case was reached
+            endCase()
+            return
+        }
+
+        questionnaire?.displayPage(page)
+        updateCaseTree()
+        updateUserbar()
+        updateNoteButton()
+    }
+
+    private fun nextField() = perform(entriesMustBeValues = true) { engine.nextField() }
+
+    private fun previousField() = perform { engine.previousField() }
+
+    private fun goToField(node: CaseTreeNode) {
+        if (window.innerWidth < WIDTH_WITH_CASE_TREE) showCaseTree(false)
+
+        perform { engine.goToField(node.fieldSymbol, node.fieldIndex[0], node.fieldIndex[1], node.fieldIndex[2]) }
+    }
+
+    /**
+     * The user asks to leave the case. The engine runs the application's OnStop function, or asks what to
+     * do with the case (save it as it is, discard the changes, go on entering); entry goes on when a page
+     * is left afterwards.
+     */
+    private fun requestStop() {
+        if (leaving) return
+
+        if (!started) {
+            if (!busy) leave()
+            return
+        }
+
+        perform { engine.runUserTriggeredStop() }
+    }
+
+    private fun partialSave() = perform(keepsThePage = true) {
+        if (!engine.allowsPartialSave()) {
+            DialogHelper.showAlertAsync("Partial Save", "This application does not allow a case to be saved before it is complete.")
+        } else if (!engine.partialSave()) {
+            DialogHelper.showAlertAsync("Partial Save", "The case could not be saved.")
+        }
+
+        currentPageOrNull()
+    }
+
+    private fun editFieldNote(field: CDEField?) = perform(keepsThePage = true) {
+        val target = field ?: questionnaire?.activeField
+
+        // a field that shows the value of another one has no note of its own
+        if (target != null && !target.isMirror) engine.editFieldNote(target.name)
+
+        currentPageOrNull()
+    }
+
+    private fun occurrence(what: String, change: suspend () -> Boolean) = perform {
+        if (!change()) DialogHelper.showAlertAsync(what, "This cannot be done at this place of the case.")
+        currentPageOrNull()
+    }
+
+    // ------------------------------------------------------------------------------------------------
+    // the menu
+    // ------------------------------------------------------------------------------------------------
+
+    // The lines that the Android CSEntry shows, under the same conditions.
+    private fun menuItems(): List<MenuItem> {
+        if (!started) return emptyList()
+
+        val setting = { name: String -> CSProEngineService.getSystemSettingBoolean(name, true) }
+        val operatorControlled = !engine.isSystemControlled()
+        val items = mutableListOf<MenuItem>()
+
+        if (engine.containsMultipleLanguages()) {
+            items += MenuItem("Change Language") { perform { engine.changeLanguage(); currentPageOrNull() } }
+        }
+
+        if (engine.allowsPartialSave()) items += MenuItem("Partial Save") { partialSave() }
+
+        items += MenuItem.DIVIDER
+        items += MenuItem("Edit Field Note") { editFieldNote(null) }
+        items += MenuItem("Edit Case Note") { perform(keepsThePage = true) { engine.editCaseNote(); currentPageOrNull() } }
+        if (setting(MENU_REVIEW_ALL_NOTES)) items += MenuItem("Review Notes") { perform { engine.reviewNotes() } }
+
+        items += MenuItem.DIVIDER
+
+        if (!engine.showsRefusalsAutomatically() && setting(MENU_SHOW_REFUSALS)) {
+            items += MenuItem("Show Refusal Options") {
+                perform {
+                    if (!engine.showRefusals()) {
+                        DialogHelper.showAlertAsync("Refusal Options", "There are no refusal options to show for the current question")
+                    }
+                    currentPageOrNull()
+                }
+            }
+        }
+
+        if (operatorControlled) {
+            items += MenuItem("End Group") { perform(entriesMustBeValues = true) { engine.endGroup() } }
+            items += MenuItem("End Level") { perform(entriesMustBeValues = true) { engine.endLevel() } }
+        } else if (setting(MENU_ADVANCE_TO_END)) {
+            items += MenuItem("Advance to End") { perform(entriesMustBeValues = true) { engine.advanceToEnd() } }
+        }
+
+        if (engine.hasPersistentFields()) items += MenuItem("Previous Persistent") { perform { engine.previousPersistentField() } }
+
+        items += MenuItem.DIVIDER
+
+        if (setting(MENU_ADD_INSERT_OCCURRENCE)) {
+            items += MenuItem("Insert Occurrence") { occurrence("Insert Occurrence") { engine.insertOcc() } }
+            items += MenuItem("Add Occurrence After") { occurrence("Add Occurrence") { engine.insertOccAfter() } }
+        }
+
+        if (setting(MENU_DELETE_OCCURRENCE)) {
+            items += MenuItem("Delete Occurrence") { occurrence("Delete Occurrence") { engine.deleteOcc() } }
+        }
+
+        items += MenuItem.DIVIDER
+
+        if (CSProEngineService.getSystemSettingString(SETTING_SHOW_NAVIGATION_CONTROLS, "").isEmpty()) {
+            items += MenuItem(if (navigationControlsShown) "Hide Navigation Controls" else "Show Navigation Controls") {
+                showNavigationControls(!navigationControlsShown)
+            }
+        }
+
+        if (engine.getShowCaseTreeFlag() && setting(MENU_SHOW_CASE_TREE)) {
+            items += MenuItem(if (caseTreeShown) "Hide Case Tree" else "Show Case Tree") { toggleCaseTree() }
+        }
+
+        items += MenuItem.DIVIDER
+        items += MenuItem("View Questionnaire") { perform(keepsThePage = true) { engine.viewCurrentCase(); currentPageOrNull() } }
+
+        if (setting(MENU_HELP)) {
+            items += MenuItem("Help") {
+                window.open(CSProEngineService.getSystemSettingString(SETTING_HELP_URL, DEFAULT_HELP_URL), "_blank", "noopener")
+            }
+        }
+
+        return items
+    }
+
+    private fun showNavigationControls(show: Boolean) {
+        navigationControlsShown = show
+        footer?.setVisible(show)
+    }
+
+    private fun toggleCaseTree() = showCaseTree(!caseTreeShown)
+
+    private fun showCaseTree(show: Boolean) {
+        caseTreeShown = show
+
+        sidebar?.let {
+            // the sidebar is part of the screen when it is wide, and lies over the form when it is narrow
+            if (show) {
+                it.classList.remove("collapsed")
+                it.classList.add("open")
+            } else {
+                it.classList.add("collapsed")
+                it.classList.remove("open")
+            }
+        }
+
+        if (show) updateCaseTree()
+    }
+
+    // ------------------------------------------------------------------------------------------------
+    // what follows the page
+    // ------------------------------------------------------------------------------------------------
+
+    private fun updateCaseTree() {
+        if (!caseTreeShown || !started) return
+        navigation?.showCaseTree(engine.getCaseTree())
+    }
+
+    // The buttons that logic added with the userbar function, in a strip under the toolbar.
+    private fun updateUserbar() {
+        val strip = userbarStrip ?: return
+        val userbar = engine.getUserbar()
+
+        strip.clear()
+
+        for (item in userbar.items) {
+            strip.add(button("btn btn-secondary userbar-button", item.text) {
+                perform { engine.runUserbarFunction(item.index) }
+            }.apply { disabled = !item.hasFunction })
+        }
+
+        strip.setVisible(started && userbar.shown && userbar.items.isNotEmpty())
+    }
+
+    // the note button is filled when a field of the page has a note
+    private fun updateNoteButton() {
+        val hasNote = questionnaire?.currentPage?.fields?.any { it.note.isNotEmpty() } == true
+        noteButton?.let { if (hasNote) it.classList.add("has-note") else it.classList.remove("has-note") }
+    }
+
+    private fun showsSameFields(page: EntryPage): Boolean {
+        val shown = questionnaire?.currentPage ?: return false
+        return shown.blockName == page.blockName && shown.fields.map { it.name to it.indexes } == page.fields.map { it.name to it.indexes }
+    }
+
+    private fun setBusy(isBusy: Boolean) {
+        busy = isBusy
+        questionnaire?.setEnabled(!isBusy)
+        navigation?.setEnabled(!isBusy)
+        footer?.setInert(isBusy)
+        userbarStrip?.setInert(isBusy)
+    }
+
+    // ------------------------------------------------------------------------------------------------
+    // what the engine tells
+    // ------------------------------------------------------------------------------------------------
+
+    /**
+     * The engine changed what the form shows. With [processRequests], logic that a page of the form ran
+     * (a button in the question text) asked for a movement, which the engine now carries out.
+     */
+    override fun onRefreshPage(processRequests: Boolean) {
+        if (!started || leaving) return
+
+        if (busy) {
+            // it is looked at when the request that is running completes
+            refreshWaiting = (refreshWaiting ?: false) || processRequests
+            return
+        }
+
+        if (processRequests) {
+            setBusy(true)
+
+            scope.launch {
+                processRequests()
+                complete(currentPageOrNull())
+            }
+        } else {
+            val page = currentPageOrNull() ?: return
+
+            if (showsSameFields(page)) {
+                // a note changed: what is typed in the fields stays
+                questionnaire?.updateNotes(page)
+                updateNoteButton()
+            } else {
+                questionnaire?.displayPage(page)
+                updateCaseTree()
+                updateNoteButton()
+            }
+        }
+    }
+
+    override fun onUserbarChanged() {
+        if (started && !leaving) updateUserbar()
+    }
+
+    // ------------------------------------------------------------------------------------------------
+    // the activity
+    // ------------------------------------------------------------------------------------------------
+
+    /** The Back button of the browser asks to leave the case, as the Close button does. */
+    override fun onBackPressed(): Boolean {
+        // the screen leaves by itself when the engine has closed the case
+        if (!leaving) requestStop()
+        return false
     }
 
     override fun onDestroy() {
-        // Note: The message listener is installed via pure JS (jsSetupMessageListener) and cannot
-        // be easily removed. It filters messages by type, so stale listeners are harmless.
+        warnBeforeLeavingPage(false)
+        engine.removeListener(this)
+        engine.beforePageMessage = null
 
-        engineService?.removeListener(this)
+        questionnaire?.let {
+            it.onPause()
+            it.onDestroyView()
+            it.onDetach()
+        }
+
+        navigation?.let {
+            it.onPause()
+            it.onDestroyView()
+            it.onDetach()
+        }
+
+        questionnaire = null
+        navigation = null
+        scope.cancel()
+
         super.onDestroy()
     }
-    
+
     override fun setTitle(title: String) {
         document.title = title
-        val titleElement = document.getElementById("entry-title")
         titleElement?.textContent = title
     }
-    
+
     override fun startActivity(activityClass: String, extras: Map<String, Any>?) {
         ActivityRouter.navigateTo(activityClass, extras)
     }
-    
+
+    /** Goes back to the case list, which looks at how the case ended. */
     override fun finish() {
-        // Guard against multiple finish() calls
-        if (isFinishing) return
-        isFinishing = true
-        
-        scope.launch {
-            // Remove listener FIRST to prevent recursive calls from engine notifications
-            engineService?.removeListener(this@EntryActivity)
-            
-            if (isEngineInitialized) {
-                engineService?.stopApplication()
-                // Note: Don't call endApplication() here - we're going back to CaseListActivity
-                // which will still need the app open. The app will be closed when
-                // CaseListActivity finishes (going back to ApplicationsListActivity).
-            }
-            
-            questionnaireFragment?.onPause()
-            questionnaireFragment?.onDestroyView()
-            questionnaireFragment?.onDetach()
-            
-            navigationFragment?.onPause()
-            navigationFragment?.onDestroyView()
-            navigationFragment?.onDetach()
-            
-            onDestroy()
-            container?.innerHTML = ""
-            
-            // Check if there's a pending PFF to launch (from execPff/execsystem call)
-            val pendingPff = WasmEventBridge.getPendingPff()
-            if (pendingPff != null) {
-                println("[EntryActivity] Launching pending PFF: $pendingPff")
-                
-                // Convert WASM path back to OPFS path for the application
-                // The path comes from C++ as /opfs/DeployPSC/Menu/Menu.pff
-                // We need to convert it to applications/DeployPSC/Menu/Menu.pff
-                val opfsPath = if (pendingPff.startsWith("/opfs/")) {
-                    "applications/" + pendingPff.removePrefix("/opfs/")
-                } else {
-                    pendingPff
-                }
-                
-                println("[EntryActivity] Converted to OPFS path: $opfsPath")
-                
-                // Launch the new PFF in EntryActivity
-                ActivityRouter.navigateTo("EntryActivity", mapOf(
-                    "filename" to opfsPath,
-                    "startMode" to "Add"
-                ))
-            } else {
-                // Normal case: go back to previous activity (CaseListActivity)
-                ActivityRouter.goBack()
-            }
-        }
+        leaving = true
+        ActivityRouter.goBack()
+    }
+
+    companion object {
+        const val EXTRA_FILENAME = "filename"
+        const val EXTRA_START_MODE = "startMode"
+        const val EXTRA_CASE_POSITION = "casePosition"
+        const val EXTRA_LEVEL_INDEX = "levelIndex"
+
+        const val MODE_ADD = "Add"
+        const val MODE_INSERT = "Insert"
+        const val MODE_MODIFY = "Modify"
+
+        // CSPro's system settings that the Android CSEntry reads for this screen
+        private const val MENU_SHOW_REFUSALS = "CSEntry.Menu.ShowRefusals"
+        private const val MENU_REVIEW_ALL_NOTES = "CSEntry.Menu.ReviewAllNotes"
+        private const val MENU_ADVANCE_TO_END = "CSEntry.Menu.AdvanceToEnd"
+        private const val MENU_SHOW_CASE_TREE = "CSEntry.Menu.ShowCaseTree"
+        private const val MENU_ADD_INSERT_OCCURRENCE = "CSEntry.Menu.AddInsertOccurrence"
+        private const val MENU_DELETE_OCCURRENCE = "CSEntry.Menu.DeleteOccurrence"
+        private const val MENU_HELP = "CSEntry.Menu.Help"
+        private const val SETTING_SHOW_NAVIGATION_CONTROLS = "CSEntry.Setting.ShowNavigationControls"
+        private const val SETTING_HELP_URL = "CSEntry.Setting.HelpUrl"
+
+        private const val DEFAULT_HELP_URL = "https://www.census.gov/data/software/cspro/documentation/android-user-guide.html"
+
+        private const val START_MODE_MISSING =
+            "The PFF file does not say how to start: it needs a StartMode, or the case list has to name the case."
+
+        // on a narrower screen the case tree lies over the form, and starts closed
+        private const val WIDTH_WITH_CASE_TREE = 900
     }
 }

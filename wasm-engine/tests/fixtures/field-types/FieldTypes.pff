@@ -1,0 +1,11 @@
+[Run Information]
+Version=CSPro 8.1
+AppType=Entry
+Description=Field Types (test application)
+
+[DataEntryInit]
+OperatorID=TESTER
+
+[Files]
+Application=.\FieldTypes.pen
+InputData=.\FieldTypes.csdb

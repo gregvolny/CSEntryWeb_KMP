@@ -1,314 +1,150 @@
-# CSEntry Web KMP - File Organization
+# Where things are
 
-## Directory Structure
+A map of the repository for someone who opens it for the first time.
+
+## The whole in one view
 
 ```
 CSEntryWeb_KMP/
-├── src/
-│   ├── commonMain/kotlin/gov/census/cspro/
-│   │   ├── bridge/
-│   │   │   └── CNPifFile.kt                    # .pff file parser interface
-│   │   ├── data/
-│   │   │   ├── ActionInvokerResult.kt         # Action invoker result data
-│   │   │   ├── CaseInfo.kt                     # Case metadata
-│   │   │   ├── DataModels.kt                   # CaseSummary, ValuePair, FieldNote
-│   │   │   ├── EntryModels.kt                  # CDEField, EntryPage, CaseTreeNode
-│   │   │   └── PffStartModeParameter.kt       # PFF start mode data
-│   │   ├── engine/
-│   │   │   ├── IEngineInterface.kt             # Engine interface contract
-│   │   │   ├── IEngineMessageListener.kt       # Engine message callbacks
-│   │   │   ├── ParadataDriver.kt               # Paradata collection
-│   │   │   └── UserbarHandler.kt               # Toolbar/userbar management
-│   │   ├── exception/
-│   │   │   └── PathException.kt                # Path-related exceptions
-│   │   ├── platform/
-│   │   │   └── IPlatformServices.kt            # Platform services interface
-│   │   ├── ui/
-│   │   │   ├── IActivity.kt                    # Activity interface + BaseActivity
-│   │   │   └── IFragment.kt                    # Fragment interface + BaseFragment
-│   │   └── util/
-│   │       ├── CredentialStore.kt              # Credential storage (expect)
-│   │       ├── CSEntryDirectory.kt             # Directory management (expect)
-│   │       ├── FileInfo.kt                     # File metadata
-│   │       └── Util.kt                         # Path manipulation utilities
-│   │
-│   └── wasmJsMain/kotlin/gov/census/cspro/
-│       ├── bridge/
-│       │   └── CNPifFileWasm.kt                # WASM .pff parser implementation
-│       ├── engine/
-│       │   ├── Messenger.kt                    # Engine↔UI messaging system
-│       │   └── WasmEngineInterface.kt          # WASM engine implementation
-│       ├── platform/
-│       │   ├── CSProModuleFactory.kt           # C++ WASM module factory
-│       │   ├── CSProWasmModule.kt              # C++ module interface
-│       │   ├── ExternalTypes.kt                # JS external types
-│       │   └── WasmPlatformServices.kt         # WASM platform implementation
-│       ├── ui/
-│       │   ├── ApplicationsListActivity.kt     # App listing screen
-│       │   ├── CaseListActivity.kt             # Case management screen
-│       │   ├── CSEntryApp.kt                   # Main app coordinator
-│       │   ├── EntryActivity.kt                # Data entry screen
-│       │   ├── NavigationFragment.kt           # Case tree navigation
-│       │   └── QuestionnaireFragment.kt        # Form field rendering
-│       ├── util/
-│       │   ├── CredentialStoreWasm.kt          # localStorage implementation
-│       │   ├── CSEntryDirectoryWasm.kt         # Virtual filesystem paths
-│       │   └── FileUtils.kt                    # File system utilities
-│       └── Main.kt                             # Application entry point
-│
-├── build.gradle.kts                             # Gradle build configuration
-├── clean-build.ps1                              # Clean build script
-├── MISSING_FILES_ANALYSIS.md                    # Missing files analysis
-└── README.md                                    # Project documentation
+├── public/                 the site: static files, with the built engine in public/wasm/
+├── src/                    the screens, in Kotlin
+├── wasm-engine/            how the CSPro engine is built for the browser, and its tests
+├── tests/app/              tests of the whole application in a browser
+├── docs/                   the technical documentation
+├── build.gradle.kts        the Gradle build of the Kotlin part
+├── package.json            the commands (npm scripts) and what the server needs
+└── server.js               a development server
 ```
 
-## File Categories
+Three things are built, each by its own tool:
 
-### Core Infrastructure (commonMain)
-Platform-independent core classes that define contracts and shared logic.
+| What | From | With | Into |
+|---|---|---|---|
+| The engine | CSPro's C++ sources, fetched by a script, and `wasm-engine/port/` | Emscripten and CMake | `public/wasm/csentryKMP.js`, `.wasm`, `.data` |
+| The screens | `src/` | Gradle and the Kotlin plugin | `csentry-web.js` and `csentry-web.wasm` in `build/` |
+| The site | `public/` and the screens | the Gradle task `assembleSite` | `build/site/` |
 
-**Data Models:**
-- `CaseSummary`, `ValuePair`, `FieldNote` - Case and field data
-- `CaseInfo`, `CaseStatus` - Case metadata
-- `CDEField`, `EntryPage`, `CaseTreeNode` - Entry form models
-- `ActionInvokerResult` - Action execution results
-- `PffStartModeParameter` - Application start modes
+The built engine is kept in the repository (with Git LFS), so the site can be built without Emscripten.
 
-**Engine:**
-- `IEngineInterface` - Engine contract (100+ methods from Android)
-- `IEngineMessageListener` - Engine callbacks (onRefreshPage, onShowDialog, etc.)
-- `UserbarHandler` - Toolbar button management
-- `ParadataDriver` - Event logging for data quality
+## `public/`: the site
 
-**UI:**
-- `IActivity` / `BaseActivity` - Activity lifecycle abstraction
-- `IFragment` / `BaseFragment` - Fragment component abstraction
+| File | Purpose |
+|---|---|
+| `index.html` | The page. It loads the configuration, the engine's loader, and then the screens. |
+| `csentry-config.js` | The settings of a deployment: a relay for servers, the user name, the names used in the browser's storage. |
+| `styles.css` | The look of the screens. |
+| `manifest.json`, `icons/icon.svg` | What the browser needs to install the site as an application. |
+| `sw.js` | The service worker: answers the URLs of the engine's files, and keeps the site's own files for use without a network. |
+| `oauth2-callback.html` | Where a service such as Dropbox sends the user back after a sign-in. |
+| `csentry-logger.js`, `logs.html` | A development aid: with `?serverlog`, what the page logs is sent to the development server. |
+| `.htaccess` | Settings for an Apache server that hosts the site. |
+| `wasm/csentryKMP.js`, `.wasm`, `.data` | The engine, as built. |
+| `wasm/csentryKMP-loader.js` | Loads the engine, the storage and the host, and sets `window.CSEntry`. |
+| `wasm/csentry-host.js` | What the page does for the engine: dialogs, frames, GPS, camera, servers. |
+| `wasm/csentry-storage.js` | Keeps the engine's files in the browser's storage. |
+| `sqlite-settings-store.js`, `sqlite3/` | Left from the earlier port. Nothing loads them. |
 
-**Utilities:**
-- `Util` - Path manipulation (combinePath, removeFilename, removeDirectory)
-- `FileInfo` - File metadata wrapper
-- `CredentialStore` (expect/actual) - Key-value storage
-- `CSEntryDirectory` (expect/actual) - Application directories
-- `CNPifFile` - .pff file parser interface
+## `src/`: the screens
 
-**Platform:**
-- `IPlatformServices` - Platform capabilities contract
-
-### WASM Implementation (wasmJsMain)
-Web-specific implementations using Kotlin/Wasm + JavaScript interop.
-
-**Engine:**
-- `WasmEngineInterface` - Full engine implementation (1092 lines)
-  - Application lifecycle (openApplication, closeApplication)
-  - Data entry (start, stop, saveCase, newCase)
-  - Field navigation (nextField, prevField, goToField)
-  - Case management (modifyCase, insertCase, deleteCase)
-  - System info (getVersion, getApplicationDescription)
-- `Messenger` - Coroutine-based message queue (426 lines)
-  - Replaces Android's Handler/Looper pattern
-  - FIFO message processing
-  - Synchronous engine call support
-
-**Platform:**
-- `CSProWasmModule` - C++ WASM module interface
-- `CSProModuleFactory` - Module instance management
-- `WasmPlatformServices` - Full platform implementation
-  - File I/O via OPFS (Origin Private File System)
-  - Geolocation API
-  - Network status
-  - Web Bluetooth
-  - localStorage credentials
-- `ExternalTypes.kt` - JS interop type definitions
-
-**UI Activities:**
-- `ApplicationsListActivity` - Browse .pff applications
-- `CaseListActivity` - Manage cases (add, modify, view, delete, sync)
-- `EntryActivity` - Data entry coordinator
-- `QuestionnaireFragment` - Render form fields
-- `NavigationFragment` - Case tree navigation
-- `CSEntryApp` - Application state management
-
-**Utilities:**
-- `FileUtils` - File system access (mock for now, will use File System Access API)
-- `ApplicationLoader` - Load and parse .pff files
-- `CredentialStoreWasm` - localStorage implementation
-- `CSEntryDirectoryWasm` - Virtual filesystem paths
-
-## Key Design Patterns
-
-### 1. expect/actual Pattern
-Used for platform-specific implementations:
-```kotlin
-// commonMain
-expect class CredentialStore {
-    fun getString(key: String, defaultValue: String): String
-    fun putString(key: String, value: String)
-}
-
-// wasmJsMain
-actual class CredentialStore {
-    actual fun getString(key: String, defaultValue: String): String {
-        return localStorage.getItem(key) ?: defaultValue
-    }
-    actual fun putString(key: String, value: String) {
-        localStorage.setItem(key, value)
-    }
-}
+```
+src/
+├── commonMain/kotlin/gov/census/cspro/     code that needs no browser
+├── wasmJsMain/kotlin/gov/census/cspro/     the application
+├── commonTest/                             unit tests of the common code
+└── wasmJsTest/                             unit tests that need a browser
 ```
 
-### 2. CNPifFile Loader Pattern
-```kotlin
-// commonMain - interface
-class CNPifFile(filename: String) {
-    private fun loadPifData(filename: String) {
-        val data = CNPifFileLoader.load(filename)
-        // ...
-    }
-}
-expect object CNPifFileLoader {
-    fun load(filename: String): CNPifFileData
-}
+The application is 26 files:
 
-// wasmJsMain - implementation
-actual object CNPifFileLoader {
-    actual fun load(filename: String): CNPifFileData {
-        // Call C++ WASM module or return mock data
-    }
-}
+| File | Purpose |
+|---|---|
+| `wasmJsMain/.../Main.kt` | The start: waits for the engine and opens the first screen. |
+| `wasmJsMain/.../platform/CSEntryRuntime.kt` | Calls the engine and the host. |
+| `wasmJsMain/.../engine/CSProEngineService.kt` | One function for each thing that a screen asks of the engine. |
+| `wasmJsMain/.../storage/EngineFiles.kt` | The engine's files. |
+| `wasmJsMain/.../bridge/CNPifFileWasm.kt` | Reads a PFF through the engine. |
+| `wasmJsMain/.../ui/ActivityRouter.kt` | Which screen is shown, and the browser's Back button. |
+| `wasmJsMain/.../ui/ApplicationsListActivity.kt` | The list of applications, and adding one. |
+| `wasmJsMain/.../ui/ApplicationLauncher.kt` | Starts an application: data entry, or a tool. |
+| `wasmJsMain/.../ui/CaseListActivity.kt` | The cases of an application. |
+| `wasmJsMain/.../ui/EntryActivity.kt` | Entering a case: the form, its menu, the userbar. |
+| `wasmJsMain/.../ui/QuestionnaireFragment.kt` | The fields of the current page, with the question text. |
+| `wasmJsMain/.../ui/FieldInputs.kt` | One input for each kind of field. |
+| `wasmJsMain/.../ui/NavigationFragment.kt` | The case tree. |
+| `wasmJsMain/.../ui/SettingsActivity.kt` | Settings, the files of the page, and what is kept. |
+| `wasmJsMain/.../ui/DialogHelper.kt`, `Dom.kt` | Dialogs of the screens, and helpers for building elements. |
+| `wasmJsMain/.../util/JsErrors.kt` | Errors of JavaScript, for the log. |
+| `commonMain/.../bridge/CNPifFile.kt` | The description of a PFF. |
+| `commonMain/.../data/*.kt` (5 files) | The models: a page of fields, a field, the case tree, a case of the list, date formats, numbers. |
+| `commonMain/.../ui/IActivity.kt`, `IFragment.kt` | What a screen and a part of a screen are. |
+| `commonMain/.../util/Util.kt` | Helpers for paths. |
+
+The other 59 Kotlin files under `src/` are compiled and not used. See
+[MISSING_FILES_ANALYSIS.md](MISSING_FILES_ANALYSIS.md).
+
+## `wasm-engine/`: the engine
+
+```
+wasm-engine/
+├── engine-source.json      which CSPro source and commit the engine is built from
+├── CMakeLists.txt          the build
+├── port/                   the browser as a platform of CSPro: C++ and JavaScript
+├── patches/                the nine changes to CSPro's own sources
+├── assets/examples/        the example application that the engine carries
+├── scripts/                fetch, build, and the checks of the records
+├── api/                    the records: the functions, the services, the actions
+└── tests/                  tests of the engine in Node, and their applications
 ```
 
-### 3. Activity/Fragment Pattern
-Mirrors Android architecture:
-```kotlin
-// Application flow:
-Main.kt → ApplicationsListActivity → CaseListActivity → EntryActivity
-                                                           ├─ QuestionnaireFragment
-                                                           └─ NavigationFragment
-```
+| Path | Purpose |
+|---|---|
+| `scripts/fetch-engine.mjs` | Gets CSPro's sources at the pinned commit, removes credentials, applies the patches, unpacks the prebuilt libraries. |
+| `scripts/build-engine.mjs` | Builds the engine in `out/` and copies its three files to `dist/`. With `--install`, copies them to `public/wasm/` too. |
+| `scripts/write-engine-calls.mjs`, `write-host-methods.mjs`, `write-actions.mjs` | Write the records in `api/` from the engine and its sources, or check them with `--check`. |
+| `scripts/check-android-interface.mjs` | Checks that every function of the Android version has its place here. |
+| `scripts/check-api-docs.mjs` | Checks that the reference documents match the records. |
+| `scripts/list-untested-calls.mjs` | Lists the functions of the engine that no test called, from the file that the tests write when `CSENTRY_TEST_CALLS` names one. |
+| `scripts/compile-pen.ps1` | Compiles the test applications to `.pen` with CSPro for Windows. |
+| `api/engine-calls.json` | The 115 functions that the page calls, with their kinds. |
+| `api/host-methods.json` | The 70 services that the engine asks of the page. |
+| `api/android-interface.json` | The 128 functions of the Android version and their counterparts. |
+| `api/actions.json` | The 208 actions of the Action Invoker. |
+| `tests/*.test.mjs` | Seven test files: the module, entry, fields, dialogs, actions, logic, and calls that are wrong or come at the wrong time (`misuse`). |
+| `tests/support/` | The engine in Node with a stand-in for the page and for a CSWeb server, the recorder of the functions that the tests call, and a small driver for Chrome. |
+| `tests/fixtures/` | Three test applications with their sources and the compiled `.pen` (`web-checks`, `levels`, `field-types`), and the files of tools that a PFF runs (`tools`). |
 
-## Import Organization
+These folders are made by the scripts and are not in the repository: `.engine/` (CSPro's sources), `.cache/`
+(the download of the libraries), `out/` (the build), `dist/` (the built engine) and `local/` (your own keys).
 
-All files MUST have correct imports for web environment:
+## `tests/app/`: the application in a browser
 
-```kotlin
-package gov.census.cspro.ui
+`application.test.mjs` starts the development server and Chrome, and uses the site as a person would.
+`support/app.mjs` holds the helpers.
 
-import gov.census.cspro.engine.WasmEngineInterface
-import kotlinx.browser.document
-import kotlinx.browser.window  // CRITICAL: Required for console, localStorage, etc.
-import kotlinx.coroutines.MainScope
-import kotlinx.coroutines.launch
-import org.w3c.dom.HTMLElement
-```
+## `docs/`
 
-### Common Import Requirements
+[README.md](README.md) lists the documents. `make-pdfs.mjs` makes the three PDF files from the Markdown files
+of the same name (`npm run docs:pdf`).
 
-**For console logging:**
-```kotlin
-import kotlinx.browser.window
-// Usage: window.console.log("message")
-```
+## What is not used
 
-**For DOM manipulation:**
-```kotlin
-import kotlinx.browser.document
-import org.w3c.dom.HTMLElement
-import org.w3c.dom.HTMLDivElement
-```
+These are in the repository from the earlier version of the port. The build does not use them.
 
-**For coroutines:**
-```kotlin
-import kotlinx.coroutines.MainScope
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.await
-```
+| Path | What it is |
+|---|---|
+| `cspro-dev/` | A copy of the CSPro sources of version 8.0.1. The engine is now built from sources that a script fetches. |
+| `wasm-engine/src/` | The copy of the engine's sources that the earlier build compiled. |
+| `wasm-engine/CMakeLists-old.txt`, `CMakeLists-local.txt`, `CMakeLists-external.txt`, `setup-sources.ps1`, `build-wasm.ps1` | The earlier build. |
+| `Backup/` | Backups of earlier files. |
+| 59 Kotlin files under `src/` | See above. |
+| `public/sqlite3/`, `public/sqlite-settings-store.js` | A settings store that the page no longer loads. |
 
-**For storage:**
-```kotlin
-import kotlinx.browser.localStorage
-```
+## What Git does not keep
 
-## Compilation Issues & Solutions
+`.gitignore` names what tools make: `node_modules/`, `build/`, `.gradle/`, `.kotlin/`, the logs, and the
+folders of `wasm-engine/` named above. Files of these folders that were added before there was a `.gitignore`
+are still tracked: see [MISSING_FILES_ANALYSIS.md](MISSING_FILES_ANALYSIS.md).
 
-### Issue 1: "Unresolved reference 'console'"
-**Cause**: Missing `import kotlinx.browser.window`  
-**Solution**: Add import and use `window.console.log()` instead of `console.log()`
-
-### Issue 2: "Redeclaration"
-**Cause**: Duplicate class/interface definitions  
-**Solution**: Check if type already exists in DataModels.kt or other files
-
-### Issue 3: "System.currentTimeMillis() not found"
-**Cause**: System class not available in commonMain  
-**Solution**: 
-- Use expect/actual for platform-specific time
-- Or pass timestamp from wasmJsMain caller
-- Or use `0L` as default in commonMain
-
-### Issue 4: "Type argument not within bounds: JsAny"
-**Cause**: Trying to cast JsAny to Kotlin types directly  
-**Solution**: Use proper conversion functions:
-```kotlin
-// Wrong:
-val result = jsValue.unsafeCast<String>()
-
-// Correct:
-val result = (jsValue as? JsString)?.toString()
-```
-
-## Build Process
-
-### Clean Build
-```powershell
-.\clean-build.ps1
-```
-
-### Standard Build
-```powershell
-.\gradlew compileKotlinWasmJs
-```
-
-### Development Build with Webpack
-```powershell
-.\gradlew wasmJsBrowserDevelopmentWebpack
-```
-
-### Production Build
-```powershell
-.\gradlew wasmJsBrowserProductionWebpack
-```
-
-## File Counts
-
-- **Total Kotlin files**: 27
-- **commonMain files**: 12
-- **wasmJsMain files**: 15
-- **Total lines**: ~4,500+
-
-## Next Steps
-
-1. **Fix remaining compilation errors** (~245 errors)
-   - Console reference resolution
-   - JsAny type casting in WasmEngineInterface
-   - Return type mismatches
-
-2. **Connect C++ WASM module**
-   - Replace mock CNPifFileLoader
-   - Implement actual EngineInterface JNI equivalents
-   - Test with real .pff files
-
-3. **Implement File System Access**
-   - Replace FileUtils mock implementation
-   - Use File System Access API or OPFS
-   - Add directory browsing
-
-4. **Testing**
-   - Unit tests for utilities
-   - Integration tests for engine interface
-   - End-to-end UI tests
-
-## Related Documentation
-
-- `MISSING_FILES_ANALYSIS.md` - Detailed analysis of ported files
-- `ANDROID_TO_WEB_CONVERSION.md` - Architecture conversion guide
-- `build.gradle.kts` - Build configuration
+`.gitattributes` puts `*.wasm`, `*.data` and `*.a` in Git LFS. It also keeps Git from changing the line
+endings of the files that the engine's build and tests read byte for byte: the patches, the sources of the
+port, the example application, the applications of the tests, and the script of the built engine.

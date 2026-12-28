@@ -1,180 +1,123 @@
-# SQLite WASM and Dialog Changes
+# SQLite and dialogs
 
-## Overview
+Two parts of the earlier port were replaced by the engine's own: the database, and the dialogs. This report
+says what changed and how each works now.
 
-This document describes the changes made to implement:
-1. **SQLite OPFS Storage** - Using official sqlite-wasm from sqlite.org instead of sql.js
-2. **CSPro HTML Dialogs** - Replacing native `alert()` calls with CSPro HTML dialog system
+## SQLite
 
-## Changes Made
+### Before and now
 
-### 1. SQLite Settings Store (`sqlite-settings-store.js`)
+The earlier port loaded SQLite a second time, in the page, as a separate WebAssembly module
+(`public/sqlite3/` with `public/sqlite-settings-store.js`), and kept the application's settings in it.
 
-**Location:** Both `CSEntryWeb_KMP/public/` and `CSEntryWeb/web/`
+The CSPro engine has SQLite compiled in, as it does on Windows and Android. It uses it for its data files
+(`.csdb`), its settings, the state of synchronization and paradata. The page now leaves all of that to the
+engine: the screens read CSPro's settings from the engine, and the engine keeps what logic saves. The page's
+own copy of SQLite is no longer loaded. Its files are still in `public/` and can be removed.
 
-**Changes:**
-- Switched from sql.js to official SQLite WASM (https://sqlite.org/wasm)
-- Uses OPFS VFS for persistence when available
-- Falls back to in-memory database if OPFS not available
-- Creates CommonStore.db with tables: UserSettings, Configurations, PersistentVariables, Credentials
+| What | Where it is kept | Who writes it |
+|---|---|---|
+| Cases | the data file that the PFF names, usually a `.csdb` beside the application | the engine |
+| Settings of the engine and of logic (`savesetting`, the `Settings` actions) | `/csentry/.settings/CommonStore.db` | the engine |
+| Databases that a page or logic opens (the `Sqlite` actions) | the path that is given | the engine |
+| Logins for servers, secrets | IndexedDB of the browser, encrypted | the host |
 
-**Key Features:**
-```javascript
-// Uses official SQLite WASM with OPFS VFS
-const SqliteSettingsStore = {
-    initialize() // Load/create SQLite database in OPFS
-    getValue(key, source) // Get value from table
-    putValue(key, value, source) // Store value in table
-    deleteValue(key, source) // Delete value
-    getAllKeys(source) // Get all keys from table
-    getAll(source) // Get all key-value pairs
-    clear(source) // Clear table
-    getInfo() // Get database info for debugging
-}
-```
+Everything under `/csentry` is copied to the browser's storage for the site: see
+[OPFS_AND_UI_COMPLIANCE_VERIFICATION.md](OPFS_AND_UI_COMPLIANCE_VERIFICATION.md).
 
-### 2. CSPro Dialog Integration
+### How SQLite writes in a browser
 
-**Added to `sqlite-settings-store.js`:**
-```javascript
-const CSProDialogIntegration = {
-    async showAlert(message, title = 'CSPro')
-    async showError(message, title = 'Error')
-}
-```
+The engine's file system is in memory, so SQLite writes to memory, and the whole file is copied to the
+browser's storage when the page saves. A commit of SQLite is therefore fast, and it is not yet on disk: the
+data is safe after the save that follows a case, not after each field.
 
-**Features:**
-- First tries CSProDialogHandler.showModalDialogAsync()
-- Then tries CSProActionInvoker UI.alertAsync()
-- Falls back to console.log() (NEVER uses native alert)
+The engine runs on one thread and the storage has one writer, so no two connections from different tabs
+write the same database.
 
-### 3. Updated Files
+### Encrypted data files
 
-#### `action-invoker.js` (both versions)
-**UI.alert and UI.alertAsync methods:**
-- Now use CSProDialogHandler or CSProDialogIntegration
-- Never calls native `alert()`
+CSPro can keep a data file encrypted (`.csdbe`). Whether the engine can do it depends on the source that it
+was built from. `Module.getEngineFeatures().encryptedDataFiles` says which:
 
-```javascript
-UI.alert: (args) => {
-    if (typeof window.CSProDialogHandler !== 'undefined') {
-        window.CSProDialogHandler.showModalDialogAsync(title, message, 0);
-    } else if (typeof window.CSProDialogIntegration !== 'undefined') {
-        window.CSProDialogIntegration.showAlert(message, title);
-    } else {
-        console.log(`[CSPro Alert] ${title ? title + ': ' : ''}${message}`);
-    }
-}
-```
+| Engine built from | SQLite | `.csdbe` |
+|---|---|---|
+| the CSPro-DS fork (the engine that this project ships) | SQLite3 Multiple Ciphers | Works. |
+| the public CSPro source | plain SQLite | Cannot be opened. The engine says "SQLite encryption is not enabled in this CSPro build" and opens the application with an empty data source. |
 
-#### `cspro-runtime.js`
-**showModalDialogAsync fallback:**
-- Uses CSProDialogIntegration instead of native alert()
+With the shipped engine, an application whose PFF names a `.csdbe` file behaves as on the other platforms:
 
-#### `CSPro.js` (WASM build)
-**Updated functions:**
-- `ASM_CONSTS[1415363]` - Error handler now uses CSProDialogIntegration
-- `__asyncjs__jspi_showDialog` - errmsg handling uses CSProDialogIntegration
-- `__asyncjs__jspi_showModalDialog` - MB_OK handling uses CSProDialogIntegration
+1. For a file that does not exist yet, the engine asks for a new password (the service `ui.getPassword`), and
+   the host shows a box in which the password is typed twice.
+2. The file that is written cannot be read without the password. The test looks for the text that was
+   entered in the bytes of the file and does not find it.
+3. For a file that exists, the engine asks for its password. After a wrong one it says "The password is
+   invalid" and asks again. When the user cancels, the application does not open.
+4. With the right password the application opens and has the cases.
 
-### 4. Kotlin Changes
+The engine remembers the password of a file for as long as the page is open, as CSEntry does for its session.
 
-#### `CredentialStoreWasm.kt`
-**Simplified implementation:**
-- Uses localStorage directly for synchronous access
-- SQLite synchronization handled at JavaScript layer
-- Removed problematic Kotlin/WASM interop code
+One patch concerns SQLite (`wasm-engine/patches/sqlite-without-encryption.patch`). CSPro's code passed every
+database through the function that sets a key, and that function failed in an engine without encryption even
+when there was no key. With the patch, a database without a key opens as it is, so an engine built from the
+public source can open its ordinary files.
 
-#### `QuestionWidgetMedia.kt`
-**Fixed js() calls:**
-- Replaced `js("alert(...)")` with `showCSProAlert()` function
-- Fixed setInterval return type issue
+A page can also give a database a key itself, with the actions `Sqlite.open` (with `encryptionKey`) and
+`Sqlite.rekey`. In an engine without encryption, `rekey` fails with "encryption is not enabled".
 
-#### `QuestionWidgetFactory.kt`
-**Fixed import:**
-- Changed `CaptureType as DataCaptureType` to just `CaptureType`
-- Updated all references accordingly
+### Tests
 
-## SQLite WASM Details
+| Test | In |
+|---|---|
+| Cases are written, listed, modified and deleted in a `.csdb` | `wasm-engine/tests/entry.test.mjs` |
+| An encrypted data file: a new password, a wrong one, the right one | `wasm-engine/tests/entry.test.mjs` |
+| A setting is kept, of any type | `wasm-engine/tests/actions.test.mjs` |
+| SQL runs on a database that a page opens; a database gets a key | `wasm-engine/tests/actions.test.mjs` |
+| `savesetting` and `loadsetting` of logic | `wasm-engine/tests/logic.test.mjs` |
+| The data is there after the page is loaded again | `tests/app/application.test.mjs` |
 
-### Official SQLite WASM (sqlite.org)
-- **CDN Source:** `https://cdn.jsdelivr.net/npm/@aspect-build/aspect-sqlite3-wasm`
-- **VFS Options:**
-  - `OpfsDb` - OPFS-based persistence (requires OPFS support)
-  - `JsStorageDb` - localStorage-based (kvvfs)
-  - In-memory - Fallback when persistence not available
+## Dialogs
 
-### Database Schema
-```sql
--- UserSettings table (for loadsetting/savesetting)
-CREATE TABLE UserSettings (
-    key TEXT PRIMARY KEY NOT NULL,
-    value TEXT
-);
+### Before and now
 
--- Configurations table (for config variables)
-CREATE TABLE Configurations (
-    key TEXT PRIMARY KEY NOT NULL,
-    value TEXT
-);
+The earlier port drew its own versions of CSPro's dialogs in Kotlin. CSPro already has these dialogs as HTML
+pages, and CSEntry for Android shows those pages in a web view. CSEntry Web now does the same: it shows the
+engine's own pages in a frame.
 
--- PersistentVariables table
-CREATE TABLE PersistentVariables (
-    key TEXT PRIMARY KEY NOT NULL,
-    value TEXT
-);
+### Three kinds
 
--- Credentials table (for credential storage)
-CREATE TABLE Credentials (
-    key TEXT PRIMARY KEY NOT NULL,
-    value TEXT
-);
-```
+| Kind | Drawn by | When |
+|---|---|---|
+| The engine's HTML dialogs | CSPro's pages from `/Assets/html/dialogs/`, in a frame | `errmsg`, `accept`, `prompt`, a list to select from, the note editor, the review of notes, the choice of a file. This is the default. |
+| The host's dialogs | `public/wasm/csentry-host.js` | The same requests when the application turned HTML dialogs off (`Module.useHtmlDialogs()` is false), and what CSPro has no page for: the sign-in to a server, the password of an encrypted file, GPS, camera, barcode, sound, progress. |
+| The browser's own `alert` and `confirm` | the browser | A message in a call that cannot wait: a synchronous call of the Action Invoker from a page. |
 
-## Testing
+The screens of the application have dialogs too ("Delete this case?"). They call the host's dialog
+(`DialogHelper.kt`), so they look like the others.
 
-### Verify SQLite Initialization
-```javascript
-// Check SQLite store status
-console.log(window.sqliteSettingsStore.getInfo());
+### How an HTML dialog runs
 
-// Test storage
-await sqliteSettingsStore.putValue('test_key', 'test_value', 'UserSettings');
-const value = await sqliteSettingsStore.getValue('test_key', 'UserSettings');
-console.log('Retrieved:', value);
-```
+1. Logic calls `errmsg(...) select(...)`. The engine asks the page for `ui.showHtmlDialog` with the URL of
+   the dialog and its input data, and waits.
+2. The host puts a frame over the window and loads the URL. The service worker gets the file from the engine.
+3. The dialog's script reads its input with the Action Invoker (`CS.UI.getInputData()`), and may call other
+   actions while it is open. The engine answers these calls while its first call still waits.
+4. The dialog closes itself with `CS.UI.closeDialog({ result })`. The host removes the frame and gives the
+   result to the engine, which continues the logic.
 
-### Verify Dialog Integration
-```javascript
-// Test alert dialog
-await CSProDialogIntegration.showAlert('Test message', 'Test Title');
+The browser's Back button closes a dialog that is open, as the Back button of a phone does.
 
-// Test error dialog
-await CSProDialogIntegration.showError('Error message', 'Error');
-```
+### What an application can change
 
-## Known Issues
+- An application can bring its own dialogs: a folder of HTML files named in the PFF (`HtmlDialogs=`). The
+  engine then serves its dialogs from that folder.
+- Logic can show any page of its own as a dialog (`htmldialog`), with display options for its size.
+- The colors of the host's dialogs come from the CSS variable `--cs-accent`.
 
-### Pre-existing Kotlin/WASM Compilation Errors
-The following files have pre-existing errors unrelated to these changes:
-- `BarcodeScanner.kt` - Dynamic type issues, js() call placement
-- `GpsReader.kt` - Unresolved references (format, toLocalDateTime)
-- `EntryModels.kt` - Redeclaration issues
-- `IEngineInterface.kt` - Unresolved references
+### Tests
 
-These require separate fixes for Kotlin/WASM interop compatibility.
-
-## Migration Notes
-
-1. **Old sql.js code** - No longer used
-2. **Native alert() calls** - All replaced with CSProDialogIntegration
-3. **localStorage** - Still used as synchronous fallback and for CredentialStore
-4. **OPFS persistence** - Requires browser support for OPFS API
-
-## Browser Compatibility
-
-| Feature | Chrome | Firefox | Safari | Edge |
-|---------|--------|---------|--------|------|
-| OPFS | ✅ 86+ | ✅ 111+ | ✅ 15.2+ | ✅ 86+ |
-| SQLite WASM | ✅ | ✅ | ✅ | ✅ |
-| localStorage | ✅ | ✅ | ✅ | ✅ |
+| Test | In |
+|---|---|
+| Each dialog that logic can ask for, with the engine's HTML dialogs and with the host's | `wasm-engine/tests/logic.test.mjs` |
+| A dialog that calls the Action Invoker while the engine waits; access tokens; display options | `wasm-engine/tests/dialogs.test.mjs` |
+| A message of a field keeps the field current | `wasm-engine/tests/logic.test.mjs` |
+| The real dialogs in Chrome, and Back | `tests/app/application.test.mjs` |

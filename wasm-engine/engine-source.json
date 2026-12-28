@@ -1,0 +1,25 @@
+{
+  "comment": "The CSPro C++ engine is not vendored. scripts/fetch-engine.mjs checks it out at these commits.",
+  "default": "cspro",
+  "sources": {
+    "cspro": {
+      "description": "Public CSPro repository (U.S. Census Bureau, CC0)",
+      "url": "https://github.com/csprousers/cspro",
+      "branch": "dev",
+      "commit": "7700719600806945c9efacca90df58422f93aa3a",
+      "version": "8.1.6"
+    },
+    "cspro-ds": {
+      "description": "CSPro-DS fork (private; needs repository access)",
+      "url": "https://github.com/gregvolny/CSPro-DS",
+      "branch": "dev",
+      "commit": "06d643aae17551bb22fc0c37e5eb40c3218413a8",
+      "version": "8.1.6"
+    }
+  },
+  "prebuiltLibraries": {
+    "url": "https://github.com/csprousers/cspro-libraries-third-party/releases/download/v2026-09-21-f54768825b/wasm.zip",
+    "sha256": "6d73d4096917410619d4e7f76f557551e15a77305a10456ddb9680e5d4af9de2"
+  },
+  "emscripten": "7.0.5"
+}

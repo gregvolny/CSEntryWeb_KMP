@@ -16,7 +16,13 @@ data class CaseSummary(
     val partialSave: Boolean = false,
     val hasNotes: Boolean = false,
     val positionInRepository: Double = -1.0,  // Added: case position for modifyCase
-    val caseNote: String = ""  // Added: case note text
+    val caseNote: String = "",  // Added: case note text
+    // Where the case was taken, when the application names the items that hold its position
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    // The level at which the case starts (0 is the first), and the label of that level
+    val levelIndex: Int = 0,
+    val levelLabel: String = ""
 ) {
     /**
      * Get trimmed key for display (matches Android GetTrimmedKeyForDisplay)

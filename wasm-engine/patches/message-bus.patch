@@ -1,0 +1,82 @@
+diff --git a/cspro/zAction/MessageBus.cpp b/cspro/zAction/MessageBus.cpp
+index b08b21a..8a923c4 100644
+--- a/cspro/zAction/MessageBus.cpp
++++ b/cspro/zAction/MessageBus.cpp
+@@ -15,6 +15,14 @@ namespace ActionInvoker
+     ZACTION_API void WakeMessageBusWaiters();
+ }
+ 
++#ifdef WASM
++// CSEntry for the web has one thread, so a wait cannot sleep on a condition variable: nothing could post.
++// Instead the call into the engine is suspended, if it is one that the page waits for, until a post or a
++// cancel signals. These are provided by wasm-engine/port/src/Host.cpp.
++extern "C" int csweb_engine_wait_for_signal(int timeout_ms); // 0: the time ran out, or the call cannot be suspended
++extern "C" void csweb_engine_signal();
++#endif
++
+ 
+ namespace
+ {
+@@ -115,6 +123,32 @@ namespace
+         if( message.has_value() || is_cancelled() || timeout_ms == 0 )
+             return message;
+ 
++#ifdef WASM
++        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
++
++        while( true )
++        {
++            int remaining_ms = -1;
++
++            if( timeout_ms > 0 )
++            {
++                remaining_ms = static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(
++                                                    deadline - std::chrono::steady_clock::now()).count());
++
++                if( remaining_ms <= 0 )
++                    return message;
++            }
++
++            lock.unlock();
++            const bool signaled = ( csweb_engine_wait_for_signal(remaining_ms) != 0 );
++            lock.lock();
++
++            message = TakeMessage(bus_state, channel);
++
++            if( message.has_value() || is_cancelled() || !signaled )
++                return message;
++        }
++#else
+         // register as a waiter on this channel
+         std::unique_ptr<ChannelWaiters>& channel_waiters_slot = bus_state.waiters[channel];
+ 
+@@ -150,6 +184,7 @@ namespace
+             bus_state.waiters.erase(channel);
+ 
+         return message;
++#endif
+     }
+ }
+ 
+@@ -164,6 +199,10 @@ void ActionInvoker::WakeMessageBusWaiters()
+ 
+     for( const auto& [channel, channel_waiters] : bus_state.waiters )
+         channel_waiters->condition.notify_all();
++
++#ifdef WASM
++    csweb_engine_signal();
++#endif
+ }
+ 
+ 
+@@ -201,6 +240,10 @@ void ActionInvoker::MessageBus::Post(std::string channel, std::string data_json,
+ 
+     if( waiters_lookup != bus_state.waiters.end() )
+         waiters_lookup->second->condition.notify_all();
++
++#ifdef WASM
++    csweb_engine_signal();
++#endif
+ }
+ 
+ 

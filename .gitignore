@@ -1,0 +1,29 @@
+# What tools make. None of it is kept in the repository.
+
+# npm, Gradle and the Kotlin plugin
+node_modules/
+build/
+.gradle/
+.kotlin/
+
+# the development server (server.js) and other logs
+logs/
+*.log
+
+# The engine: CSPro's sources as fetched, the download of the libraries, the build, the built engine,
+# and your own keys (wasm-engine/scripts/fetch-engine.mjs and build-engine.mjs).
+# The engine that the site loads is kept: public/wasm/.
+wasm-engine/.engine/
+wasm-engine/.cache/
+wasm-engine/out/
+wasm-engine/dist/
+wasm-engine/local/
+
+# the build folder of the earlier port
+wasm-engine/build/
+
+# editors and systems
+.idea/
+*.iml
+.DS_Store
+Thumbs.db

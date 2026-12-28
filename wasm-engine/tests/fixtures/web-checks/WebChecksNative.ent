@@ -1,0 +1,48 @@
+{
+  "software": "CSPro",
+  "version": 8.1,
+  "fileType": "application",
+  "type": "entry",
+  "name": "WEB_CHECKS_NATIVE",
+  "label": "Web Checks (native dialogs)",
+  "dictionaries": [
+    {
+      "type": "input",
+      "path": "WebChecks.dcf",
+      "parent": "WebChecks.fmf"
+    }
+  ],
+  "forms": [
+    "WebChecks.fmf"
+  ],
+  "questionText": [
+    "WebChecks.ent.qsf"
+  ],
+  "code": [
+    {
+      "type": "main",
+      "path": "WebChecks.ent.apc"
+    }
+  ],
+  "messages": [
+    "WebChecks.ent.mgf"
+  ],
+  "logicSettings": {
+    "version": 2.0,
+    "caseSensitive": {
+      "symbols": false
+    },
+    "actionInvoker": {
+      "accessFromExternalCaller": "promptIfNoValidAccessToken",
+      "convertResultsForLogic": true
+    }
+  },
+  "properties": {
+    "partialSave": {
+      "operatorEnabled": true
+    },
+    "showEndCaseMessage": false,
+    "htmlDialogs": false,
+    "useHtmlComponentsInsteadOfNativeVersions": false
+  }
+}

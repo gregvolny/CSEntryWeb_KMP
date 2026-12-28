@@ -1,23 +1,30 @@
-# Enable Cross-Origin policies required for SharedArrayBuffer and High-Performance WASM
-<IfModule mod_headers.c>
-    Header set Cross-Origin-Opener-Policy "same-origin"
-    Header set Cross-Origin-Embedder-Policy "require-corp"
-    Header set Cross-Origin-Resource-Policy "cross-origin"
-</IfModule>
+# Settings for an Apache server that serves CSEntry Web (the folder build/site, or this one with the
+# Kotlin/Wasm bundle beside index.html). Other servers need the same three things said in their own way.
 
-# Set correct MIME types for WebAssembly and JavaScript
+# 1. The types of the files. A browser compiles WebAssembly while it downloads only when the type is right.
 <IfModule mod_mime.c>
     AddType application/wasm .wasm
-    AddType application/javascript .js
-    AddType application/javascript .mjs
+    AddType text/javascript .js
+    AddType text/javascript .mjs
+    AddType application/octet-stream .data
+    AddType application/manifest+json .webmanifest
 </IfModule>
 
-# Handle Single Page Application Routing (Optional, if using client-side routing)
-<IfModule mod_rewrite.c>
-    RewriteEngine On
-    RewriteBase /
-    RewriteRule ^index\.html$ - [L]
-    RewriteCond %{REQUEST_FILENAME} !-f
-    RewriteCond %{REQUEST_FILENAME} !-d
-    RewriteRule . /index.html [L]
+# 2. A browser asks the server whether a file changed before it uses its copy, so that a new version of the
+#    site is noticed. The service worker (sw.js) keeps a copy of its own for use without a connection.
+<IfModule mod_headers.c>
+    Header set Cache-Control "no-cache"
 </IfModule>
+
+# 3. Nothing else. In particular:
+#
+#    - No Cross-Origin-Opener-Policy or Cross-Origin-Embedder-Policy header. The engine runs on one thread and
+#      does not use SharedArrayBuffer. With those headers the browser would refuse the pages that the engine
+#      shows in frames (its dialogs, question texts and reports) and the tiles of its maps.
+#
+#    - No rule that answers unknown addresses with index.html. The screens are named after the "#" of the
+#      address, which the server never sees; and a file that is missing has to be reported as missing (404),
+#      or the page that asked for a script or an image would get this page instead.
+#
+# The site has to be served from https (or from localhost): the pages of the engine are served by a service
+# worker, which browsers allow nowhere else.

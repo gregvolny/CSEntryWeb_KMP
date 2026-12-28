@@ -3,10 +3,11 @@ package gov.census.cspro.bridge
 import gov.census.cspro.util.Util
 
 /**
- * CSPro .pff (Program Information File) parser
- * Ported from Android CNPifFile.java
- * 
- * Uses expect/actual pattern for native PFF parsing
+ * What a CSPro .pff file (Program Information File) says about the application that it runs.
+ * Ported from Android CNPifFile.java.
+ *
+ * As on Android, the file is read by the CSPro engine ([CNPifFileLoader]), so that a PFF means here what it
+ * means to the engine that runs it.
  */
 class CNPifFile private constructor() {
     
@@ -23,6 +24,10 @@ class CNPifFile private constructor() {
         private set
     
     var entryAppType: Boolean = false
+        private set
+
+    /** Whether the engine of this program can run the application: a data entry application, or a kind that runs without a form. */
+    var canRun: Boolean = false
         private set
     
     var showInApplicationListing: ShowInApplicationListing = ShowInApplicationListing.Always
@@ -63,7 +68,9 @@ class CNPifFile private constructor() {
             pffDirectory = Util.removeFilename(filename)
             description = data.description
             entryAppType = data.entryAppType
-            showInApplicationListing = ShowInApplicationListing.values()[data.showInApplicationListing]
+            canRun = data.canRun
+            showInApplicationListing =
+                ShowInApplicationListing.entries.getOrElse(data.showInApplicationListing) { ShowInApplicationListing.Always }
             inputFilename = data.inputFilename
             appFilename = data.appFilename
             externalFilenames = data.externalFilenames
@@ -74,8 +81,11 @@ class CNPifFile private constructor() {
     }
     
     companion object {
+        /** A PFF file whose contents are known already. */
+        fun of(filename: String, data: CNPifFileData): CNPifFile = CNPifFile().apply { setFromData(filename, data) }
+
         /**
-         * Synchronous loader - for use when PFF content is already cached
+         * Reads a PFF file. [isValid] is false when the file is not there or cannot be read as a PFF.
          */
         fun load(filename: String): CNPifFile {
             val pif = CNPifFile()
@@ -85,7 +95,8 @@ class CNPifFile private constructor() {
         }
         
         /**
-         * Asynchronous loader - for loading from OPFS
+         * Reads a PFF file on a platform where that takes time. On the web the engine reads it at once,
+         * and this is the same as [load].
          */
         suspend fun loadAsync(filename: String): CNPifFile {
             val pif = CNPifFile()
@@ -103,6 +114,7 @@ data class CNPifFileData(
     val isValid: Boolean = false,
     val description: String = "",
     val entryAppType: Boolean = false,
+    val canRun: Boolean = false,
     val showInApplicationListing: Int = 0,
     val inputFilename: String = "",
     val appFilename: String = "",

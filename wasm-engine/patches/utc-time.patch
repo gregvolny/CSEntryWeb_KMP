@@ -1,0 +1,23 @@
+diff --git a/cspro/zToolsO/DateTime.cpp b/cspro/zToolsO/DateTime.cpp
+index f4f848e..3f53868 100644
+--- a/cspro/zToolsO/DateTime.cpp
++++ b/cspro/zToolsO/DateTime.cpp
+@@ -453,6 +453,11 @@ namespace DateHelper
+ // Android doesn't have _mkgmtime
+ time_t _mkgmtime(struct tm *tm)
+ {
++#ifdef WASM
++    // CSEntry for the web: a page has the time zone of its browser, whatever the TZ variable says, so
++    // the conversion below would read a time given in UTC as a time of that zone
++    return timegm(tm);
++#else
+     time_t ret;
+     char *tz;
+ 
+@@ -466,5 +471,6 @@ time_t _mkgmtime(struct tm *tm)
+         unsetenv("TZ");
+     tzset();
+     return ret;
++#endif
+ }
+ #endif

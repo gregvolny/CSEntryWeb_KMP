@@ -1,15 +1,23 @@
 {
   "name": "csentry-web-kmp",
   "version": "1.0.0",
-  "description": "CSEntry Web - Kotlin Multiplatform Application",
+  "description": "CSEntry for the web: the CSPro engine compiled to WebAssembly with screens written in Kotlin Multiplatform",
   "type": "module",
   "scripts": {
-    "build": "gradlew wasmJsBrowserDistribution",
+    "build": "gradlew assembleSite",
     "build:dev": "gradlew wasmJsBrowserDevelopmentWebpack",
-    "build:prod": "gradlew wasmJsBrowserProductionWebpack",
+    "build:prod": "gradlew wasmJsBrowserDistribution",
     "clean": "gradlew clean",
     "start": "node server.js",
-    "dev": "npm run build:dev && npm start"
+    "start:site": "node server.js --site",
+    "dev": "npm run build:dev && npm start",
+    "test": "gradlew wasmJsBrowserTest",
+    "fetch:engine": "node wasm-engine/scripts/fetch-engine.mjs",
+    "build:engine": "node wasm-engine/scripts/build-engine.mjs --install",
+    "test:engine": "node --test --test-timeout=30000 \"wasm-engine/tests/*.test.mjs\"",
+    "test:app": "node --test --test-timeout=240000 \"tests/app/*.test.mjs\"",
+    "check:engine": "node wasm-engine/scripts/write-engine-calls.mjs --check && node wasm-engine/scripts/write-host-methods.mjs --check && node wasm-engine/scripts/check-android-interface.mjs && node wasm-engine/scripts/write-actions.mjs --check && node wasm-engine/scripts/check-api-docs.mjs",
+    "docs:pdf": "node docs/make-pdfs.mjs"
   },
   "keywords": [
     "cspro",
@@ -22,7 +30,6 @@
   "license": "ISC",
   "dependencies": {
     "@sqlite.org/sqlite-wasm": "^3.51.1-build2",
-    "cors": "^2.8.5",
     "express": "^4.18.2"
   },
   "devDependencies": {
@@ -30,5 +37,8 @@
     "md-to-pdf": "^5.2.5",
     "webpack": "^5.89.0",
     "webpack-cli": "^5.1.4"
+  },
+  "engines": {
+    "node": ">=26"
   }
 }

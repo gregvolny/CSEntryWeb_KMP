@@ -1,0 +1,147 @@
+diff --git a/cspro/zAction/Geolocation.cpp b/cspro/zAction/Geolocation.cpp
+index f2754ca..b1cf4cc 100644
+--- a/cspro/zAction/Geolocation.cpp
++++ b/cspro/zAction/Geolocation.cpp
+@@ -20,6 +20,13 @@ CREATE_JSON_KEY(satellites)
+ CREATE_JSON_KEY(timeout)
+ CREATE_JSON_KEY(watchId)
+ 
++#ifdef WASM
++// provided by CSEntry for the web (wasm-engine/port/js/host-library.js): the page reads the position
++// every interval and reports each reading to GeolocationWatcher::ReportReading
++extern "C" void csweb_geolocation_watch_start(int watch_id, int interval_ms, int timeout_ms, int desired_accuracy);
++extern "C" void csweb_geolocation_watch_stop(int watch_id);
++#endif
++
+ 
+ namespace
+ {
+@@ -171,6 +178,24 @@ struct ActionInvoker::GeolocationWatcher::Watch
+ 
+     std::optional<Position> last_reported;
+     std::thread thread;
++
++    // posts a reading to the channel, unless the device is where the last reading posted was
++    void Report(const Position& position)
++    {
++        const bool moved = ( !last_reported.has_value() ||
++                             !position.SamePlaceAs(*last_reported) );
++
++        if( moved || report_unchanged )
++        {
++            const std::unique_ptr<JsonStringWriter> json_writer = Json::CreateStringWriter();
++            WritePosition(*json_writer, position);
++
++            MessageBus::GetInstance().Post(channel, json_writer->GetString(), "geolocation");
++
++            last_reported = position;
++            ++readings_delivered;
++        }
++    }
+ };
+ 
+ 
+@@ -203,13 +228,20 @@ int ActionInvoker::GeolocationWatcher::StartWatch(const int interval_ms, std::st
+     watch->desired_accuracy  = desired_accuracy;
+     watch->report_unchanged  = report_unchanged;
+ 
++#ifndef WASM
+     watch->thread = std::thread([this, watch] { Run(watch); });
++#endif
+ 
+     {
+         const std::lock_guard<std::mutex> lock(m_mutex);
+         m_watches.try_emplace(watch->watch_id, watch);
+     }
+ 
++#ifdef WASM
++    csweb_geolocation_watch_start(watch->watch_id, watch->interval_ms, watch->timeout_ms,
++                                  static_cast<int>(watch->desired_accuracy.value_or(0)));
++#endif
++
+     return watch->watch_id;
+ }
+ 
+@@ -241,14 +273,42 @@ size_t ActionInvoker::GeolocationWatcher::StopWatch(const std::optional<int> wat
+     // across a join is how a deadlock gets written later by someone adding one line.
+     for( const std::shared_ptr<Watch>& watch : stopping )
+     {
++#ifdef WASM
++        csweb_geolocation_watch_stop(watch->watch_id);
++#else
+         if( watch->thread.joinable() )
+             watch->thread.join();
++#endif
+     }
+ 
+     return stopping.size();
+ }
+ 
+ 
++#ifdef WASM
++void ActionInvoker::GeolocationWatcher::ReportReading(const int watch_id, const std::wstring& reading)
++{
++    std::shared_ptr<Watch> watch;
++
++    {
++        const std::lock_guard<std::mutex> lock(m_mutex);
++        const auto& watch_lookup = m_watches.find(watch_id);
++
++        if( watch_lookup == m_watches.end() )
++            return;
++
++        watch = watch_lookup->second;
++    }
++
++    // a reading without a position is skipped, as a failed reading is by the other platforms' watches
++    const std::optional<Position> position = ParsePlatformGpsReading(reading);
++
++    if( position.has_value() )
++        watch->Report(*position);
++}
++#endif
++
++
+ std::vector<ActionInvoker::GeolocationWatcher::WatchDetails> ActionInvoker::GeolocationWatcher::ListWatches()
+ {
+     const std::lock_guard<std::mutex> lock(m_mutex);
+@@ -281,21 +341,7 @@ void ActionInvoker::GeolocationWatcher::Run(std::shared_ptr<Watch> watch)
+         }
+ 
+         if( position.has_value() && !watch->stopping )
+-        {
+-            const bool moved = ( !watch->last_reported.has_value() ||
+-                                 !position->SamePlaceAs(*watch->last_reported) );
+-
+-            if( moved || watch->report_unchanged )
+-            {
+-                const std::unique_ptr<JsonStringWriter> json_writer = Json::CreateStringWriter();
+-                WritePosition(*json_writer, *position);
+-
+-                MessageBus::GetInstance().Post(watch->channel, json_writer->GetString(), "geolocation");
+-
+-                watch->last_reported = position;
+-                ++watch->readings_delivered;
+-            }
+-        }
++            watch->Report(*position);
+ 
+         // Slept in slices so clearWatch and application exit do not wait out the interval.
+         for( int slept = 0; slept < watch->interval_ms && !watch->stopping; slept += StopCheckMs )
+diff --git a/cspro/zAction/Geolocation.h b/cspro/zAction/Geolocation.h
+index fb1786e..4f521d6 100644
+--- a/cspro/zAction/Geolocation.h
++++ b/cspro/zAction/Geolocation.h
+@@ -76,6 +76,12 @@ namespace ActionInvoker
+ 
+         std::vector<WatchDetails> ListWatches();
+ 
++#ifdef WASM
++        // CSEntry for the web has one thread, so a watch has no thread that reads the position: the
++        // page takes a reading every interval and reports it here
++        void ReportReading(int watch_id, const std::wstring& reading);
++#endif
++
+     private:
+         GeolocationWatcher() = default;
+         ~GeolocationWatcher();

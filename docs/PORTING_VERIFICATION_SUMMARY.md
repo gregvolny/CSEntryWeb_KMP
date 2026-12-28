@@ -1,351 +1,90 @@
-# CSEntry Java/Kotlin File Porting Verification Summary
-
-**Generated:** December 14, 2025  
-**Updated:** December 2025 - 100% Engine Interface Parity  
-**Project:** CSEntry Web (Kotlin/WASM)  
-**Source:** CSEntryDroid Android Application  
-
----
-
-## Executive Summary
-
-| Metric | Value |
-|--------|-------|
-| **Total Android Source Files** | ~140+ |
-| **Web KMP Files (wasmJsMain)** | 31 |
-| **Web KMP Files (commonMain)** | 16 |
-| **Core Porting Progress** | ~95% |
-| **Widget Coverage** | ~95% |
-| **Engine Interface Parity** | ✅ 100% |
-| **Data Entry Functional** | ✅ Yes |
-
----
-
-## Package-by-Package Porting Status
-
-### 1. Main Activities (`csentry/`)
-
-| Android File | Web Equivalent | Status |
-|-------------|----------------|--------|
-| `CSEntryAppActivity.kt` | - | ❌ Not Started |
-| `CSEntryApplication.kt` | `Main.kt` | ✅ Complete |
-| `CaseListActivity.kt` | `CaseListActivity.kt` | ✅ Complete |
-| `DeployActivity.kt` | - | ❌ Not Started |
-| `EntryActivity.kt` | `EntryActivity.kt` | ✅ Complete |
-| `FilePickerActivity.kt` | `FilePickerActivity.kt` (OPFS) | ✅ Complete |
-| `LoginActivity.kt` | `LoginActivity.kt` | ✅ Complete |
-| `ChooseDictActivity.kt` | - | ❌ Not Started |
-| `TotalsActivity.kt` | - | ❌ Not Started |
-| `ParadataViewerActivity.kt` | - | ❌ Not Started |
-
-**Progress: 5/10 (50%)**
-
----
-
-### 2. Entry UI Components (`csentry/ui/`) - ✅ 90% COMPLETE
-
-| Android File | Web Equivalent | Status |
-|-------------|----------------|--------|
-| `QuestionnaireFragment.kt` | `QuestionnaireFragment.kt` | ✅ Complete (search/filter, notes editing, system-controlled mode) |
-| `NavigationFragment.kt` | `NavigationFragment.kt` | ✅ Complete (FRM_FIELDCOLOR styles, showLabels, showSkippedFields, incremental updates) |
-| `CaseListFragment.kt` | `CaseListFragment.kt` | ✅ Complete |
-| `CaseListAdapter.kt` | (integrated) | ✅ Complete |
-| `CaseTreeAdapter.kt` | (in NavigationFragment) | ✅ Complete (web equivalent) |
-| `EntryStateManager.kt` | (in EntryActivity) | ✅ Complete |
-| `EntryMessageHandler.kt` | (in EntryActivity) | ✅ Complete |
-| `NotesDialog.kt` | `NotesDialog.kt` | ✅ Complete |
-| `FieldNoteDialog.kt` | (in QuestionnaireFragment) | ✅ Complete |
-| `ReviewNotesDialog.kt` | - | ❌ Not Started |
-| `TotalsDialog.kt` | - | ❌ Not Started |
-
-**Key Updates:**
-- `NavigationFragment.kt`: Added FRM_FIELDCOLOR_* CSS styling
-- `NavigationFragment.kt`: Updated to use CaseTreeUpdate.NODE_MODIFIED/ADDED/REMOVED constants
-- `NavigationFragment.kt`: Added applyUpdates() for batch updates
-- CSS: Added field-color-parent, field-color-nevervisited, field-color-skipped, field-color-visited, field-color-current, field-color-protected
-
-**Progress: 9/11 (82%)**
-
----
-
-### 3. Question Widgets (`csentry/ui/question_widgets/`) - ✅ 95% COMPLETE
-
-| Android Widget | Web Widget File | Status |
-|---------------|-----------------|--------|
-| `QuestionWidget.kt` | `QuestionWidget.kt` | ✅ Complete (VIEW_TYPE constants 1-16, hasNote, save, initialScrollPosition) |
-| `QuestionWidgetFactory.kt` | `QuestionWidgetFactory.kt` | ✅ Complete (Enhanced with DATA_CAPTURE_* integers) |
-| `QuestionWidgetTextBoxAlpha.kt` | `QuestionWidgetTextBox.kt` | ✅ Complete |
-| `QuestionWidgetTextBoxNumeric.kt` | `QuestionWidgetTextBox.kt` | ✅ Complete |
-| `QuestionWidgetRadioButton.kt` | `QuestionWidgetSelection.kt` | ✅ Complete |
-| `QuestionWidgetCheckBox.kt` | `QuestionWidgetSelection.kt` | ✅ Complete |
-| `QuestionWidgetDropDown.kt` | `QuestionWidgetMisc.kt` | ✅ Complete |
-| `QuestionWidgetComboBoxNumeric.kt` | `QuestionWidgetAdvanced.kt` | ✅ Complete |
-| `QuestionWidgetComboBoxAlpha.kt` | `QuestionWidgetAdvanced.kt` | ✅ Complete |
-| `QuestionWidgetDate.kt` | `QuestionWidgetMisc.kt` | ✅ Complete |
-| `QuestionWidgetSlider.kt` | `QuestionWidgetMisc.kt` | ✅ Complete |
-| `QuestionWidgetToggleButton.kt` | `QuestionWidgetAdvanced.kt` | ✅ Complete |
-| `QuestionWidgetPhoto.kt` | `QuestionWidgetMedia.kt` | ✅ Complete |
-| `QuestionWidgetAudio.kt` | `QuestionWidgetMedia.kt` | ✅ Complete |
-| `QuestionWidgetSignature.kt` | `QuestionWidgetMedia.kt` | ✅ Complete |
-| `QuestionWidgetBarcodeNumeric.kt` | `QuestionWidgetAdvanced.kt` | ✅ Complete |
-| `QuestionWidgetBarcodeAlpha.kt` | `QuestionWidgetAdvanced.kt` | ✅ Complete |
-| `QuestionWidgetNumberPad.kt` | (uses browser native) | ⚠️ Browser Native |
-| `QuestionWidgetGeolocation.kt` | - | ❌ Not Started |
-
-**Key Updates:**
-- `QuestionWidget.kt`: Added VIEW_TYPE constants (1-16) matching Android exactly
-- `QuestionWidget.kt`: Removed duplicate CaptureTypeCode - uses DataCaptureType from EntryModels
-- `QuestionWidgetFactory.kt`: Full support for both string and integer capture types
-
-**Progress: 17/19 (89%)**
-
----
-
-### 4. Form Data Models (`form/`) - ✅ 100% COMPLETE
-
-| Android File | Web Equivalent | Status |
-|-------------|----------------|--------|
-| `CDEField.kt` | `EntryModels.kt` (CDEField) | ✅ Complete (Enhanced with isNumeric, isMirror, captureTypeInt, numericValue, alphaValue, selectedIndex, checkedIndices) |
-| `EntryPage.kt` | `EntryModels.kt` (EntryPage) | ✅ Complete (Enhanced with helpTextUrl) |
-| `CaseTreeNode.kt` | `EntryModels.kt` (CaseTreeNode) | ✅ Complete (ITEM_* constants, FRM_FIELDCOLOR_* constants, addChild, removeChild, copyContent) |
-| `CaseTreeUpdate.kt` | `EntryModels.kt` (CaseTreeUpdate) | ✅ Complete (NODE_MODIFIED=1, NODE_ADDED=2, NODE_REMOVED=3, parentNodeId, childIndex) |
-| `CaptureType.kt` | `EntryModels.kt` (CaptureType) | ✅ Complete (DATA_CAPTURE_* numeric constants) |
-| `ValueSetEntry.kt` | `EntryModels.kt` (ValueSetEntry) | ✅ Complete (Enhanced with textColor, isSelectable, imagePath) |
-| `FieldValue.kt` | (integrated in CDEField) | ✅ Complete |
-| `FieldNote.kt` | `EntryModels.kt` (FieldNote) | ✅ Complete (NEW - noteIndex, fieldName, fieldLabel, noteText, modifiedTime) |
-
-**Key Updates:**
-- `CaseTreeNode`: Added ITEM_LEVEL=0, ITEM_GROUP=1, ITEM_GROUP_PLACEHOLDER=2, ITEM_GROUP_OCCURRENCE=3, ITEM_FIELD=4
-- `CaseTreeNode`: Added FRM_FIELDCOLOR_PARENT=-1 through FRM_FIELDCOLOR_PROTECTED=4
-- `CaseTreeNode`: Added mutation methods (addChild, insertChild, removeChild, copyContent)
-- `CaseTreeUpdate`: Updated to Android constants (NODE_MODIFIED, NODE_ADDED, NODE_REMOVED)
-- `CDEField`: Added captureTypeInt matching Android native integers
-- `FieldNote`: New class for notes review functionality
-
-**Progress: 8/8 (100%)**
-
----
-
-### 5. Engine Interface (`engine/`) - ✅ 100% COMPLETE
-
-| Android File | Web Equivalent | Status |
-|-------------|----------------|--------|
-| `EngineInterface.java` (851 lines) | `IEngineInterface.kt` | ✅ Complete (100+ methods) |
-| `IEngineInterface.kt` | `IEngineInterface.kt` | ✅ Complete |
-| `IEngineMessageListener.kt` | `IEngineMessageListener.kt` | ✅ Complete |
-| `EngineMessage.java` | (in IEngineMessageListener) | ✅ Complete |
-| `Messenger.java` | `EngineMessenger.kt` | ✅ Complete |
-| `ParadataDriver.kt` | `ParadataDriver.kt` | ✅ Complete |
-| `PffStartModeParameter.kt` | `PffStartModeParameter.kt` | ✅ Complete (Android constants) |
-| `ActionInvokerResult.kt` | `ActionInvokerResult.kt` | ✅ Complete |
-| `CSProEngineService.kt` | `CSProEngineService.kt` | ✅ Complete (Enhanced - all methods) |
-| `CSProEngineModule.kt` | `CSProEngineModule.kt` | ✅ Complete |
-| `EngineExec.java` | - | ❌ Not Applicable (WASM) |
-| `EngineService.java` | - | ❌ Not Applicable (WASM) |
-
-**Key IEngineInterface Methods Ported:**
-- Application lifecycle: `openApplication`, `endApplication`, `stopApplication`, `start`, `getStopCode`, `runUserTriggeredStop`
-- Field navigation: `nextField`, `previousField`, `goToField`, `endGroup`, `advanceToEnd`, `endLevel`, `endLevelOcc`
-- Occurrence management: `insertOcc`, `insertOccAfter`, `deleteOcc`
-- Case management: `modifyCase`, `insertCase`, `deleteCase`, `savePartial`, `allowsPartialSave`
-- Case tree: `getCaseTree`, `updateCaseTree`, `showCaseTree`
-- Operator ID & Locks: `getAskOpIDFlag`, `getAddLockFlag`, `getModifyLockFlag`, `getDeleteLockFlag`, etc.
-- System control: `isSystemControlled`, `getAutoAdvanceOnSelectionFlag`, `getDisplayCodesAlongsideLabelsFlag`
-- Notes: `editCaseNote`, `reviewNotes`, `getAllNotes`, `deleteNote`, `goToNoteField`
-- Sync: `hasSync`, `syncApp`
-- Action invoker: `processActionInvokerMessage`
-
-**Progress: 10/10 applicable (100%)**
-
----
-
-### 6. Platform Bridge (`bridge/`)
-
-| Android File | Web Equivalent | Status |
-|-------------|----------------|--------|
-| `CNPifFile.java` | `CNPifFile.kt` (common + platform) | ✅ Complete |
-| `PathUtils.kt` | `PathUtils.kt` | ✅ Complete |
-
-**Progress: 2/2 (100%)**
-
----
-
-### 7. Storage & File System
-
-| Android Approach | Web Equivalent | Status |
-|-----------------|----------------|--------|
-| Android File API | `OPFSFileManager.kt` | ✅ Complete |
-| SharedPreferences | `IndexedDBStorage.kt` | ✅ Complete |
-| SQLite | (via WASM engine) | ✅ Complete |
-| ContentResolver | - | ❌ Not Applicable |
-
-**Progress: 3/3 applicable (100%)**
-
----
-
-### 8. Sync & Deployment (`smartsync/`)
-
-| Android File | Web Equivalent | Status |
-|-------------|----------------|--------|
-| `AddApplicationActivity.kt` | `AddApplicationActivity.kt` | ✅ Complete |
-| `SyncActivity.kt` | - | ❌ Not Started |
-| `CSWebClient.kt` | (fetch API) | ⚠️ Partial |
-| `DropboxClient.kt` | - | ❌ Not Applicable |
-| `FTPClient.kt` | - | ❌ Not Applicable |
-
-**Progress: 1/3 applicable (33%)**
-
----
-
-### 9. Utilities (`util/`)
-
-| Android File | Web Equivalent | Status |
-|-------------|----------------|--------|
-| `Util.kt` | `Util.kt` | ✅ Complete |
-| `FileInfo.kt` | `FileInfo.kt` | ✅ Complete |
-| `CredentialStore.kt` | `CredentialStore.kt` | ✅ Complete |
-| `TimeUtils.kt` | - | ❌ Not Started |
-| `SecurityUtils.kt` | - | ❌ Not Started |
-| `CrashReporter.kt` | - | ❌ Not Applicable |
-
-**Progress: 3/5 applicable (60%)**
-
----
-
-### 10. Features Not Yet Ported
-
-| Feature | Android Package | Web Status | Priority |
-|---------|-----------------|------------|----------|
-| **Camera/Barcode** | `camera/` | ❌ Not Started | Medium |
-| **GPS/Geolocation** | `location/` | ❌ Not Started | Medium |
-| **Maps** | `maps/` | ❌ Not Started | Low |
-| **Bluetooth** | `bluetooth/` | ❌ Not Applicable | N/A |
-| **CAPI** | `capi/` | ❌ Not Started | Low |
-| **Export** | `exporting/` | ❌ Not Started | Medium |
-| **Frequency** | `frequency/` | ❌ Not Started | Low |
-| **Reconcile** | `reconcile/` | ❌ Not Started | Low |
-| **Sort** | `sort/` | ❌ Not Started | Low |
-| **Tabulate** | `tabulate/` | ❌ Not Started | Low |
-
----
-
-## Web-Specific Implementations
-
-These files are unique to the web platform and have no Android equivalent:
-
-| File | Purpose |
-|------|---------|
-| `Main.kt` | WASM entry point, app initialization |
-| `CSProWasmModule.kt` | WASM module external interface |
-| `CSProEngineModule.kt` | Embind engine class bindings |
-| `CSProEngineService.kt` | High-level engine service wrapper |
-| `ModuleInstantiator.kt` | WASM module loading |
-| `OPFSFileManager.kt` | Origin Private File System |
-| `IndexedDBStorage.kt` | Browser IndexedDB storage |
-| `ActivityRouter.kt` | Web navigation/routing |
-| `BaseActivity.kt` | Web activity base class |
-| `BaseFragment.kt` | Web fragment base class |
-| `JsTypes.kt` | JavaScript type definitions |
-| `PlatformServices.kt` | Platform abstraction layer |
-
----
-
-## Consolidated Widget Architecture
-
-The Android app has 20+ individual widget files. These have been consolidated in the web version:
-
-| Web Widget File | Contains |
-|----------------|----------|
-| `QuestionWidget.kt` | Base class with hasNote(), save(), initialScrollPosition |
-| `QuestionWidgetFactory.kt` | Widget creation factory with int capture type support |
-| `QuestionWidgetTextBox.kt` | Alpha + Numeric textboxes |
-| `QuestionWidgetSelection.kt` | Radio, Checkbox (with response filtering) |
-| `QuestionWidgetMisc.kt` | Dropdown, Date, Slider |
-| `QuestionWidgetMedia.kt` | Photo, Audio, Signature |
-| `QuestionWidgetAdvanced.kt` | ComboBox, Barcode, ToggleButton (NEW) |
-
-**Consolidation Ratio: 20+ files → 7 files**
-
----
-
-## Porting Completeness by Category
-
-```
-Core UI Activities      ████████████░░░░░░░░  50%
-Entry Fragments         █████████████████░░░  85%
-Question Widgets        █████████████████░░░  83%
-Form Data Models        ████████████████████  100%
-Engine Interface        █████████████████░░░  83%
-Platform Bridge         ████████████████████  100%
-Storage/FileSystem      ████████████████████  100%
-Sync/Deploy            ██████░░░░░░░░░░░░░░  33%
-Utilities              ████████████░░░░░░░░  60%
-Camera/Barcode         ████████████████░░░░  80%
-GPS/Location           ░░░░░░░░░░░░░░░░░░░░  0%
-Maps                   ░░░░░░░░░░░░░░░░░░░░  0%
-```
-
----
-
-## Key Findings
-
-### ✅ Fully Functional Components
-1. **Data Entry Flow** - Complete entry path from case list to questionnaire
-2. **Question Widgets** - All core input types including advanced (ComboBox, Barcode, Toggle)
-3. **Media Widgets** - Photo, Audio, Signature capture using Web APIs
-4. **Engine Integration** - Full CSPro WASM engine with Embind bindings
-5. **File System** - OPFS for application storage, IndexedDB for preferences
-6. **Navigation** - Activity router, fragment management
-7. **Form Data Models** - Complete parity with Android (CDEField, EntryPage, CaseTreeNode, CaseTreeUpdate)
-8. **QuestionnaireFragment** - Search/filter, notes editing, system-controlled mode
-9. **NavigationFragment** - Show/hide labels, show/hide skipped, incremental updates
-
-### ⚠️ Partially Ported
-1. **Sync** - Basic HTTP sync, missing advanced features
-2. **Dialogs** - Notes dialog done, review/totals pending
-
-### ❌ Not Yet Ported
-1. **GPS/Geolocation** - Needs Web Geolocation API
-2. **Maps** - Needs mapping library (Leaflet/MapLibre)
-3. **Export** - Data export functionality
-4. **Advanced sync** - FTP, Dropbox (may not be applicable)
-5. **ImageButton widget** - Button-styled images
-6. **NumberPad widget** - Custom numeric keypad
-
----
-
-## Recommended Next Steps
-
-### Priority 1 (Critical for MVP)
-- [ ] GPS/Geolocation for location capture
-- [ ] Sync improvements
-- [x] ~~Camera/Barcode scanning integration~~ (Completed)
-
-### Priority 2 (Enhanced Features)
-- [ ] Additional dialogs (Notes review, Totals)
-- [ ] Data export functionality
-- [ ] Error handling improvements
-- [ ] ImageButton widget
-- [ ] NumberPad widget
-
-### Priority 3 (Future)
-- [ ] Map visualization
-- [ ] Paradata viewer
-- [ ] Advanced sync protocols
-
----
-
-## File Count Summary
-
-| Location | Files | Lines (Est.) |
-|----------|-------|--------------|
-| `wasmJsMain/kotlin/` | 31 | ~10,000 |
-| `commonMain/kotlin/` | 16 | ~1,500 |
-| **Total Web KMP** | **47** | **~11,500** |
-| Android Source (reference) | ~140 | ~35,000 |
-
-**Effective Code Reuse: ~75%** (remaining 25% is platform-specific or future features)
-
----
-
-*Document generated for CSEntry Web (Kotlin/WASM) porting verification*
+# The port on one page
+
+CSEntry Web is CSEntry for Android carried to the browser: the same CSPro engine, and screens written again
+in Kotlin. This page says how much of the Android application is covered, what is left out, and what shows
+it. Each line points to the document that has the details.
+
+It describes the project with CSPro 8.1.6, Kotlin 2.5.0 and Emscripten 7.0.5 (December 2026).
+
+## The numbers
+
+| What | Count | Where the details are |
+|---|---|---|
+| Source files of CSEntry for Android | 236, each with its place or the reason why it has none | [TRANSLATION_VERIFICATION.md](TRANSLATION_VERIFICATION.md) |
+| Native functions that the Android application calls in the engine | 128: 75 have a web function of the same name, 41 one of another name or are part of one, 12 are not needed | [ANDROID_TO_KMP_PORTING_REPORT.md](ANDROID_TO_KMP_PORTING_REPORT.md) |
+| Functions that the web engine offers to the page | 115, of which 17 are the counterpart of no Android function | [ENGINE_API.md](ENGINE_API.md) |
+| Services that the engine asks of the device | 70: the page provides 64, and a browser cannot provide 6 | [ENGINE_HOST_API.md](ENGINE_HOST_API.md) |
+| Actions of the Action Invoker | 208: 182 are served, and 26 say that they are not available in a browser (the 10 of `R`, the 12 of `Rdbms` and 4 of the 5 of `Wasm`) | [CSPro_Logic_Functions_ActionInvoker_Report.md](CSPro_Logic_Functions_ActionInvoker_Report.md) |
+| Kotlin files of the application | 26 | [FILE_ORGANIZATION.md](FILE_ORGANIZATION.md) |
+| Kotlin files of the earlier port that are compiled and not used | 59 | [MISSING_FILES_ANALYSIS.md](MISSING_FILES_ANALYSIS.md) |
+
+"Served" does not mean that an action does everything that it does on Android. An action that needs
+Bluetooth, a socket or another program reaches the engine's code and reports what a browser cannot do. The
+report on logic and the Action Invoker says which.
+
+## What is carried over
+
+| Part of CSEntry for Android | In CSEntry Web |
+|---|---|
+| The engine: the application, its logic, the checks of the values, the data files | The same C++ source, compiled to WebAssembly. Nothing of the engine is written again. |
+| The list of applications | `ui/ApplicationsListActivity.kt`. Applications are added from files or a folder of the device. |
+| The list of cases: add, modify, insert, view, delete, the operator ID, the locks of the PFF | `ui/CaseListActivity.kt` |
+| Entering a case: the fields of a page with every capture type, question text, notes, the userbar, partial save, languages, levels, occurrences | `ui/EntryActivity.kt`, `ui/QuestionnaireFragment.kt`, `ui/FieldInputs.kt` |
+| The case tree | `ui/NavigationFragment.kt` |
+| Tools that a PFF can run without data entry | `NonEntryApplicationActivity` in `ui/ApplicationLauncher.kt` |
+| Settings | `ui/SettingsActivity.kt`, which adds a view of the files that the site keeps |
+| The dialogs of the engine and of logic, the questionnaire viewer, reports, pages of the application | The engine's own HTML pages, shown in frames by the page host |
+| Position, camera, signature, barcodes, audio, maps | The browser's own means, through the page host |
+| Synchronization with CSWeb, Dropbox and Google Drive | The engine's own code, over the browser's `fetch` |
+| Saved credentials | Encrypted in the browser's storage |
+| The files of the device | The engine's file system in memory, copied to and from the browser's storage for the site |
+
+## What is not there
+
+| Feature | Why |
+|---|---|
+| A screen that installs applications from a server and updates them | Not written yet. The engine has the six functions (`DeploymentPackageDownloader`), and the tests use them against a stand-in server. |
+| Opening an application by a link | Not written yet. The engine has `createPffFromDeepLink`. |
+| A map in the list of cases, and the choice of a color style for the case tree | Not written. |
+| Synchronization over Bluetooth, FTP servers, sockets | A page has none of them. |
+| Recording audio or collecting positions while the page is closed | A page works only while it is open. |
+| Drawing or walking a polygon on a map of the device | Needs the device's own map. |
+| Shortcuts on the home screen, starting other programs, listing the media of the device | Not available to a page. |
+| The actions of R, of relational databases and of WebAssembly modules | The engine's source does not offer them in a browser. |
+| Running the Action Invoker for another program of the device | No other program can call into a page. |
+
+Some things work differently because of the browser, and an application may have to allow for them:
+
+- A request to a server is made by the browser. The server has to allow requests from the address of the
+  site (CORS), or the site has to use a relay. Dropbox and Google Drive need keys of your own.
+- A page of an application that calls the Action Invoker without `Async` cannot be shown a dialog. With
+  `Async` it can.
+- Only one tab of the site saves.
+- A `.pen` file has to be published by the CSPro whose source the engine was built from, in the same
+  version.
+
+## What shows it
+
+| Check | What it shows | Result at this update |
+|---|---|---|
+| `npm run check:engine` | The records of the engine's functions, the host's services, the Android functions and the actions match the code, and the documents match the records. | 5 checks passed |
+| `npm run test:engine` | The engine works through its JavaScript API: cases from start to finish, every kind of field, the dialogs, the actions, the logic functions that need the device, wrong and unexpected calls. | 231 tests passed |
+| The call recorder | Every function of the engine is called by a test. | 115 of 115 |
+| `npm run test:app` | The application works in Chrome as a person uses it. | 10 tests passed |
+| `npm test` | The Kotlin code that needs no engine. | 94 tests passed |
+
+The tests of the engine run against two builds: the one that the site ships, from the CSPro-DS fork, and one
+from the public CSPro source, which has fewer features. [PORTING_VERIFICATION_REPORT.md](PORTING_VERIFICATION_REPORT.md)
+has the results of both, what the tests do not reach, and the faults that they found.
+
+## What is not shown
+
+- **Real servers and services.** The tests talk to a stand-in for a CSWeb server. Nothing was run against
+  a CSWeb installation, Dropbox or Google Drive.
+- **Real devices.** The camera, the microphone, the GPS, the barcode reader and a serial port are replaced
+  by stand-ins in the tests. The application tests ran in Chrome on Windows; Firefox, Safari and phones
+  were not tested.
+- **Large applications.** The test applications are small. How long a census questionnaire takes to load,
+  and how much the browser will keep, was not measured.
+- **Every logic function.** The tests cover the functions that need the device. The others are the engine's
+  own code, the same as on the other platforms, and are trusted to behave as they do there.

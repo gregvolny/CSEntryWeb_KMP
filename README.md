@@ -1,394 +1,166 @@
-# CSEntry Web Application (CSPro CAWI) - Android to Kotlin Multiplatform Conversion
+# CSEntry Web
 
-Last Updated: January 15, 2026
+CSEntry Web runs [CSPro](https://www.census.gov/data/software/cspro.html) data entry applications in a
+browser. It is two programs in one page:
 
-## Overview
+- **the CSPro engine**, the same C++ code that CSEntry for Windows and Android run, compiled to WebAssembly
+  with Emscripten;
+- **the screens**, written in Kotlin (Kotlin Multiplatform, `wasmJs` target) after the screens of CSEntry for
+  Android.
 
-This is an attempt to implement an initial version of CSPro CAWI. This document
-describes the complete architecture for converting the Android CSEntryDroid
-application to a Kotlin Multiplatform web application using Kotlin/Wasm. The project
-integrates a C++ CSPro engine compiled to WebAssembly (via Emscripten) with a
-Kotlin/Wasm UI layer.
+The site is a set of static files. There is no server part: the applications and the data that they collect
+are kept by the browser, in the storage of the site (the origin private file system).
 
-## Current Status
-
-| | | |
-|---|---|---|
-| C++ WASM Engine | ✅ Working | Full CSPro engine compiled via Emscripten |
-| Kotlin/Wasm UI | ✅ Working | Activity/Fragment pattern implemented |
-| Engine Integration | ✅ Working | Real-time data entry with engine |
-| OPFS Storage | ✅ Working | Applications stored in browser filesystem |
-| Field Navigation | ✅ Working | Next/Previous field with engine sync |
-| Question Text | ✅ Working | QSF rendering via virtual file system |
-| Case Tree Navigation | ✅ Working | Hierarchical tree with expand/collapse |
-| Field Validation | 🔧 In Progress | NOTAPPL handling for blank fields |
-
-## Architecture Summary
-
-### Platform-Independent Layer (commonMain)
-
-#### Core Interfaces
-*   **IActivity.kt** - Activity abstraction with lifecycle methods (onCreate, onStart, onResume, onPause, onDestroy)
-*   **IFragment.kt** - Fragment abstraction for reusable UI components
-*   **IEngineInterface.kt** - Platform-independent engine contract
-*   **IEngineMessageListener.kt** - Listener for engine events (onRefreshPage, onShowDialog, onError, onProgress)
-*   **IPlatformServices.kt** - Platform-specific service abstractions
-
-#### Data Models
-*   **DataModels.kt** - Case, CaseNote, FieldNote, SelectValueInfo, OnlineResult, SyncStatistics
-*   **EntryModels.kt** - CDEField, EntryPage, CaseTreeNode
-
-### Web Implementation Layer (wasmJsMain)
-
-#### Activities (Main Screens)
-
-1.  **ApplicationsListActivity** - Displays list of available CSPro applications
-    *   Features: Search, refresh, add application
-    *   Launches: CaseListActivity
-2.  **CaseListActivity** - Manages cases for a specific application
-    *   Features: Add, modify, view, delete cases, sync, filtering
-    *   Launches: EntryActivity
-3.  **EntryActivity** - Main data entry screen
-    *   Features: Questionnaire display, navigation sidebar, field navigation
-    *   Contains: QuestionnaireFragment, NavigationFragment
-
-#### Fragments (Reusable Components)
-
-1.  **QuestionnaireFragment** - Renders data entry form fields
-    *   Supports: textbox, checkbox, radiobutton, combobox/dropdown
-    *   Features: Field focus, validation, notes display
-2.  **NavigationFragment** - Case tree navigation
-    *   Features: Tree display, expand/collapse, search, current item highlighting
-
-#### Engine Integration
-*   **WasmEngineInterface.kt** - Web implementation bridging to Emscripten C++ engine
-*   **EngineService.kt** - Singleton service managing engine lifecycle
-*   **Messenger.kt** - Async communication between engine and UI
-*   **OpfsService.kt** - OPFS file system integration for application storage
-
-## Build System
-
-### C++ WASM Engine (Emscripten)
-
-```
-wasm-engine/
-├── src/
-│   ├── WASM/
-│   │   └── WASMBindings.cpp    # Emscripten bindings exposing CSPro API
-│   ├── zEntryO/                # Entry/Forms engine
-│   ├── zEngineO/               # Core engine
-│   ├── zLogicO/                # CSPro Logic interpreter
-│   └── ...                     # Other CSPro modules
-├── build/
-│   ├── csentryKMP.js           # Generated JS glue code
-│   ├── csentryKMP.wasm         # Compiled WebAssembly
-│   └── csentryKMP.data         # Embedded assets
-└── CMakeLists.txt              # CMake build configuration
-```
-
-Build Command:
-
-```bash
-cd wasm-engine/build
-cmake --build .
-# Then copy to public/wasm/
-```
-
-### Kotlin/Wasm UI (Gradle)
-
-```powershell
-$env:JAVA_HOME = "C:\Program Files\Microsoft\jdk-21.0.8.9-hotspot"
-.\gradlew.bat wasmJsBrowserDevelopmentWebpack
-```
-
-### Run Server
-
-```bash
-cd CSEntryWeb_KMP
-node server.js
-```
-
-Access at http://localhost:3002
-
-## Component Mapping (Android → Web)
-
-| Android Component | Web Component | Status |
-|---|---|---|
-| ApplicationsListActivity | ApplicationsListActivity | ✅ Complete |
-| CaseListActivity | CaseListActivity | ✅ Complete |
-| EntryActivity | EntryActivity | ✅ Complete |
-| QuestionnaireFragment | QuestionnaireFragment | ✅ Complete |
-| NavigationFragment | NavigationFragment | ✅ Complete |
-| EngineInterface | WasmEngineInterface | ✅ Complete |
-| Messenger | Messenger | ✅ Complete |
-| EngineService | EngineService | ✅ Complete |
-| OpfsService | OpfsService | ✅ Complete |
-
-## Engine API (WASMBindings.cpp)
-
-Key functions exposed to JavaScript:
-
-| Function | Description |
+| Part | Version |
 |---|---|
-| initApplication(path) | Load .pff application file |
-| start() | Begin data entry session |
-| getCurrentPage() | Get current entry page with fields |
-| nextField() | Advance to next field |
-| previousField() | Go back to previous field |
-| setFieldValueByName(name, value) | Set field value by name |
-| setFieldValueAndAdvance(value) | Set value and advance (with validation) |
-| getCaseTree() | Get navigation tree structure |
-| getVirtualFileContent(url) | Retrieve question text HTML |
+| CSPro engine | 8.1.6 |
+| Emscripten | 7.0.5 |
+| Kotlin | 2.5.0 |
+| Gradle | 9.8.1 |
 
-## User Flow
+## What it does
 
-```
-ApplicationsListActivity
-  ↓ (User selects application)
-CaseListActivity
-  ↓ (User adds/modifies case)
-EntryActivity
-  ├─ QuestionnaireFragment (form display)
-  └─ NavigationFragment (case tree)
-```
+- **Runs published applications.** An application is the `.pen` file that CSPro's "Publish Entry
+  Application" writes, with its `.pff` file. It is added from a folder or from files of the device. The
+  example application of CSPro, Simple CAPI, comes with the engine.
+- **Lists the cases** of an application: add, modify, insert, view and delete a case.
+- **Enters a case** as CSEntry does: the engine decides the path, checks the values and runs the logic of the
+  application. Every capture type has its input: text box, radio buttons, check boxes, drop-down list, combo
+  box, date, slider, toggle button and barcode. There are question text, the case tree, notes, the userbar,
+  partial save, languages and levels.
+- **Shows the dialogs of the engine and of logic**, and runs the pages of an application that use the Action
+  Invoker.
+- **Gives logic what a browser has**: the position, the camera, barcodes, sound, maps, and requests to
+  servers such as CSWeb.
+- **Runs the tools that the engine can run from a PFF** besides data entry: comparing, concatenating,
+  indexing, packing, reformatting, sorting and viewing data files.
+- **Works without a network** once it was loaded. A service worker keeps the files of the site.
 
-## Key Features Implemented
+## What it does not do
 
-### ApplicationsListActivity
-*   Grid display of available applications (.pff files)
-*   Real OPFS integration - loads applications from browser filesystem
-*   Search functionality
-*   Application launch to CaseListActivity
-*   Sample application: "Simple CAPI" bundled in /Assets/examples/
+- There is no screen yet that installs applications from a server. The engine has the functions, and they
+  are tested against a stand-in server.
+- A browser has no Bluetooth between devices, no FTP and no sockets, so the synchronization that needs them
+  is not there. The actions of R, of relational databases and of WebAssembly modules say that they are not
+  available.
+- A request to a server is made by the browser. The server has to allow requests from the address of the
+  site, or the site has to use a relay. Dropbox and Google Drive need keys of your own.
+- An application has to be published by the CSPro whose source the engine was built from, in the same
+  version. The engine says so when it is given another one.
+- Only one tab of the site saves. A second tab works in memory and says so.
 
-### CaseListActivity
-*   List display of cases with card layout
-*   Filter by: All, Complete, Partial
-*   Case actions: Add, Modify, View, Delete
-*   Real engine integration - loads cases from .csdb SQLite database
-*   Search cases
+[docs/ANDROID_TO_KMP_PORTING_REPORT.md](docs/ANDROID_TO_KMP_PORTING_REPORT.md) compares the web version with
+CSEntry for Android, function by function.
 
-### EntryActivity
-*   Header with menu, title, save, close buttons
-*   Collapsible navigation sidebar (case tree)
-*   Main questionnaire area with question text
-*   Bottom navigation (previous/next field)
-*   Full engine integration - real-time field entry
-*   JavaScript message bridge for iframe communication
+## What you need
 
-### QuestionnaireFragment
-*   Dynamic field rendering based on capture type:
-    *   Text input (alpha/numeric) with tickmarks
-    *   Checkbox (boolean)
-    *   Radio buttons (single choice)
-    *   Dropdown/combobox (select list)
-    *   Slider for numeric ranges
-*   Question text displayed via sandboxed iframe
-*   Current field highlighting
-*   Field focus management with engine sync
-*   Value change handling → engine update
-*   Note indicator
-*   Protected (read-only) field support
-*   Block-level question text support
+| To | You need |
+|---|---|
+| use the site | Chrome or Edge 137, Firefox 153, Safari 27, or a later version. The site has to be served from `https` or from `localhost`. |
+| build the screens | A JDK that Gradle 9 runs on (17 or later; 21 is used here), and Chrome for the tests. Gradle is downloaded by its wrapper, and the Node.js 26 that the build runs webpack and Karma on is downloaded by the Kotlin plugin. |
+| run the server and the tests | Node.js 26 or later. |
+| get the built engine | Git LFS. The engine in `public/wasm/` is kept with it. |
+| build the engine yourself | Emscripten 7.0.5, CMake 3.22 or later, Ninja and Git. |
 
-### NavigationFragment
-*   Hierarchical tree display from engine's `getCaseTree()`
-*   Expand/collapse nodes
-*   Current item highlighting
-*   Search/filter functionality
-*   Node types: Questionnaire, Form, Record, Occurrence, Field
+## Getting started
 
-## Technical Implementation
-
-### Activity Lifecycle
-`onCreate() → onStart() → onResume() → [Running]`
-  ↓
-`onPause() → onDestroy()`
-
-### Fragment Lifecycle
-`onAttach() → onCreateView() → onViewCreated() → onResume() → [Active]`
-  ↓
-`onPause() → onDestroyView() → onDetach()`
-
-### Field Rendering Pattern
-```kotlin
-when (field.captureType) {
-    "textbox" -> renderTextbox(field)
-    "checkbox" -> renderCheckbox(field)
-    "radiobutton" -> renderRadioButton(field)
-    "combobox" -> renderDropdown(field)
-}
+```sh
+git lfs install
+git clone https://github.com/gregvolny/CSEntryWeb_KMP.git
+cd CSEntryWeb_KMP
+npm install --omit=dev     # the development server needs Express
+npm run build              # builds the site in build/site
+npm run start:site         # serves it on http://localhost:3002
 ```
 
-## CSS Styling
+Open the address, choose "Add the example application", and enter a case.
 
-Complete styling system created in `csentry-app.css`:
+On Windows, clone into a folder with a short path, or run `git config --global core.longpaths true` first.
+The repository still holds old build files whose paths have up to 185 characters.
 
-*   CSS variables for theming
-*   Activity layouts (header, content, footer)
-*   Button styles (primary, secondary, danger, icon, FAB)
-*   Card layouts for apps and cases
-*   Form field styles with focus states
-*   Navigation tree styling
-*   Responsive design (mobile-friendly)
-*   Empty/error state styles
+The npm scripts call `gradlew` as Windows does. On Linux and macOS, run the Gradle tasks yourself:
+`./gradlew assembleSite`, then `node server.js --site`.
 
-## Directory Structure
+While you work on the screens, `npm run dev` builds the development bundle and serves it together with
+`public/`. `PORT=8080 npm start` uses another port.
+
+## How it is built
+
+Three things are built, each by its own tool:
+
+| What | From | With | Into |
+|---|---|---|---|
+| The engine | CSPro's C++ sources, which a script fetches, and `wasm-engine/port/` | Emscripten and CMake | `public/wasm/csentryKMP.js`, `.wasm`, `.data` |
+| The screens | `src/` | Gradle and the Kotlin plugin | `csentry-web.js` and `csentry-web.wasm` in `build/` |
+| The site | `public/` and the screens | the Gradle task `assembleSite` | `build/site/` |
+
+The built engine is in the repository, so the site can be built without Emscripten.
 
 ```
-CSEntryWeb_KMP/
-├── src/
-│   ├── commonMain/kotlin/gov/census/cspro/
-│   │   ├── data/
-│   │   │   ├── DataModels.kt
-│   │   │   └── EntryModels.kt
-│   │   ├── engine/
-│   │   │   ├── IEngineInterface.kt
-│   │   │   └── IEngineMessageListener.kt
-│   │   ├── platform/
-│   │   │   └── IPlatformServices.kt
-│   │   └── ui/
-│   │       ├── IActivity.kt
-│   │       └── IFragment.kt
-│   │
-│   └── wasmJsMain/kotlin/gov/census/cspro/
-│       ├── Main.kt
-│       ├── engine/
-│       │   ├── WasmEngineInterface.kt
-│       │   ├── EngineService.kt
-│       │   └── Messenger.kt
-│       ├── platform/
-│       │   ├── WasmPlatformServices.kt
-│       │   └── OpfsService.kt
-│       └── ui/
-│           ├── ActivityRouter.kt
-│           ├── ApplicationsListActivity.kt
-│           ├── CaseListActivity.kt
-│           ├── EntryActivity.kt
-│           ├── QuestionnaireFragment.kt
-│           └── NavigationFragment.kt
-│
-├── public/
-│   ├── index.html
-│   ├── action-invoker.js         # CSPro ActionInvoker bridge
-│   ├── capi-shim.js              # Question text iframe shim
-│   ├── csentry-logger.js         # Logging infrastructure
-│   ├── sqlite-settings-store.js  # SQLite settings persistence
-│   ├── wasm/
-│   │   ├── csentryKMP.js         # C++ WASM glue
-│   │   ├── csentryKMP.wasm       # C++ WASM binary
-│   │   ├── csentryKMP.data       # Embedded assets
-│   └── Assets/examples/          # Sample applications
-│
-├── wasm-engine/                  # C++ source (Emscripten)
-│   ├── src/
-│   │   ├── WASM/WASMBindings.cpp
-│   │   └── ... (CSPro modules)
-│   └── build/
-│
-├── server.js                     # Development server
-├── build.gradle.kts              # Kotlin/Wasm build
-└── logs/                         # Runtime logs
+the page (public/index.html)
+ ├─ wasm/csentryKMP-loader.js   loads the engine, the storage and the host
+ │   ├─ csentryKMP.js + .wasm   the CSPro engine
+ │   ├─ csentry-storage.js      keeps the engine's files in the browser
+ │   └─ csentry-host.js         what the page does for the engine: dialogs, frames, GPS, camera, servers
+ ├─ csentry-web.js + .wasm      the screens (Kotlin)
+ └─ sw.js                       the service worker: the engine's pages, and the site without a network
 ```
 
-## Current Work: Field Validation
+The screens call the engine through one object, `window.CSEntry`. The engine calls the page through the
+services of the host. Both sides are described function by function in
+[docs/ENGINE_API.md](docs/ENGINE_API.md) and [docs/ENGINE_HOST_API.md](docs/ENGINE_HOST_API.md).
 
-### Issue: Empty Numeric Fields
-When a numeric field (like HOUSEHOLD_ID) is left empty and the user presses Next:
+## The engine
 
-*   The UI sends an empty string `""`
-*   The C++ code was converting this to `0.0` (a valid value)
-*   This bypassed validation that requires a value
+The CSPro sources are not in this repository. `wasm-engine/engine-source.json` names two sources and the
+commit of each, and `wasm-engine/scripts/fetch-engine.mjs` checks one of them out, takes out the credentials
+that are compiled into CSPro, and applies the nine patches of `wasm-engine/patches/`.
 
-### Fix Applied (WASMBindings.cpp)
-```cpp
-// In setFieldValueOnPageField():
-double numValue = NOTAPPL;  // Changed from 0.0
-if (!value.empty()) {
-    numValue = std::stod(value);
-}
-field.SetNumericValue(numValue);
+| Source | What it is | The engine built from it |
+|---|---|---|
+| `cspro` (the default) | The public repository of CSPro, [csprousers/cspro](https://github.com/csprousers/cspro), branch `dev` | 85 actions of the Action Invoker, data files without encryption |
+| `cspro-ds` | The CSPro-DS fork, which is private | 208 actions, encrypted data files, levels that start cases, and the other features that `Module.getEngineFeatures()` names |
+
+The engine in `public/wasm/` is built from `cspro-ds`. To build the engine from the public source:
+
+```sh
+npm run fetch:engine       # CSPro's sources, into wasm-engine/.engine
+npm run build:engine       # builds the engine and copies it to public/wasm
 ```
-The `NOTAPPL` constant (`SpecialValues::m_NOTAPPL`) is CSPro's special value for blank/not-applicable fields, allowing the engine to distinguish between "user entered 0" and "field is blank".
 
-## Next Steps
+[wasm-engine/README.md](wasm-engine/README.md) describes the build, and
+[wasm-engine/SOURCE_VERIFICATION_REPORT.md](wasm-engine/SOURCE_VERIFICATION_REPORT.md) says what the engine
+is built from and how that is checked.
 
-### Phase 1: Complete Validation (In Progress)
-1.  ✅ Fix NOTAPPL for empty numeric fields
-2.  ⏳ Test validation triggers correctly
-3.  ⏳ Handle validation error messages/dialogs
-4.  ⏳ Implement reenter/skip logic
+## Tests
 
-### Phase 2: Additional Features
-1.  Notes editor dialog
-2.  Lookup dialogs
-3.  Progress indicators during save
-4.  ⏳Error message display
-5.  ⏳Settings screen
-6.  Help system
+| Command | What it tests | Tests |
+|---|---|---|
+| `npm run test:engine` | The engine through its JavaScript API, in Node: cases from start to finish, the values of every kind of field, the dialogs, every action, the logic that depends on the device, applications of a server, and every function called at the wrong time. | 231 |
+| `npm run test:app` | The whole application in Chrome, used as a person uses it. | 10 |
+| `npm test` | The Kotlin code that can be tested without the engine, in Chrome. | 94 |
+| `npm run check:engine` | The records of the engine's functions, services and actions, and the documents that are written from them. | 5 checks |
 
-### Phase 3: Data Management
-1.  Case save functionality
-2.  Case modification
-3.  Case deletion
-4.  Partial save support
+The tests of the engine call each of the 115 functions that the engine gives a page. They and the checks
+use the engine in `wasm-engine/dist/` if you built one, and the one in `public/wasm/` otherwise, so they run
+in a clone as it is.
+[docs/PORTING_VERIFICATION_REPORT.md](docs/PORTING_VERIFICATION_REPORT.md) says how to run the tests, what
+they need and what they found.
 
-### Phase 4: Sync & Deployment
-1.  Sync with CSWeb server
-2.  Offline support (Service Worker)
-3.  Production build optimization
-4.  Cross-browser testing
+## Where things are
 
-## Key Decisions Made
-1.  Activity/Fragment Pattern: Adopted Android's architecture for familiarity and maintainability
-2.  HTML/CSS Rendering: Direct DOM manipulation for maximum control and performance
-3.  Coroutines: Used for all async operations
-4.  Dual WASM Architecture: C++ engine (Emscripten) + Kotlin UI (Kotlin/Wasm)
-5.  OPFS Storage: Browser's Origin Private File System for application files
-6.  Virtual File System: Question text served via in-memory virtual URLs
-7.  Iframe Sandboxing: Question text HTML rendered in sandboxed iframes for security
+```
+public/          the site: static files, with the built engine in public/wasm/
+src/             the screens, in Kotlin
+wasm-engine/     how the engine is built for the browser, and its tests
+tests/app/       tests of the whole application in a browser
+docs/            the technical documentation
+```
 
-## Known Issues
-1.  Iframe Security Warnings: `allow-scripts` + `allow-same-origin` warnings in console (expected)
-2.  Multiple Virtual HTML Files: VFS accumulates files during session (minor memory concern)
-3.  Browser Caching: May need hard refresh (Ctrl+Shift+R) after WASM updates
+[docs/FILE_ORGANIZATION.md](docs/FILE_ORGANIZATION.md) is the map of the repository, and
+[docs/README.md](docs/README.md) lists the documents.
 
-## Success Metrics
-*   ✅ Architecture Complete
-    *   Platform-independent abstractions (IActivity, IFragment)
-    *   All major Activities created
-    *   All major Fragments created
-    *   Data models defined
-*   ✅ Engine Integration Complete
-    *   C++ CSPro engine compiled to WASM
-    *   Full API exposed via WASMBindings.cpp
-    *   Real-time field entry working
-    *   Navigation tree from engine
-    *   Question text rendering
-*   ✅ UI Complete
-    *   Applications list screen
-    *   Case list screen
-    *   Data entry screen
-    *   Navigation tree
-    *   Questionnaire form
-    *   Complete CSS styling
-*   ✅ Storage Complete
-    *   OPFS integration for applications
-    *   SQLite database for cases
-    *   Virtual file system for question text
-*   🔧 In Progress
-    *   Field validation (NOTAPPL fix)
-    *   Error handling dialogs
-    *   Case save/modify operations
+## License
 
-## Conclusion
-
-The Android CSEntryDroid application has been successfully converted to a Kotlin Multiplatform web architecture with full C++ engine integration. The application can:
-
-*   Load CSPro applications (.pff files)
-*   Display and navigate through questionnaire forms
-*   Render question text from QSF files
-*   Navigate between fields with engine synchronization
-*   Display hierarchical case tree navigation
-
-The current focus is completing field validation to ensure data quality rules are properly enforced in the web environment.
+See [LICENSE](LICENSE). CSPro is the work of the U.S. Census Bureau; its sources and the libraries that it
+uses have their own terms, which come with them when they are fetched.

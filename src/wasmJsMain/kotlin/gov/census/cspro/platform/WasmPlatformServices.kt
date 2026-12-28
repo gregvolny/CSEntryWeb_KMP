@@ -12,6 +12,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.await
 import kotlin.js.Promise
 import kotlin.js.unsafeCast
+import kotlin.uuid.Uuid
 
 /**
  * WASM implementation of platform services using Web APIs
@@ -62,9 +63,6 @@ private external fun stringToJsAny(str: String): kotlin.js.JsAny
 
 @JsFun("() => typeof L !== 'undefined'")
 private external fun jsIsLeafletAvailable(): Boolean
-
-@JsFun("() => crypto.randomUUID()")
-private external fun jsGenerateUUID(): String
 
 @JsFun("(data, mimeType) => new Blob([data], { type: mimeType })")
 private external fun jsCreateBlob(data: kotlin.js.JsAny, mimeType: String): kotlin.js.JsAny
@@ -212,8 +210,8 @@ class WasmPlatformServices : IPlatformServices {
             // Create writable stream and write content
             val writable = fileHandle.createWritable().await<FileSystemWritableFileStream>()
             val jsContent = stringToJsAny(content)
-            writable.write(jsContent).await<kotlin.js.JsAny>()
-            writable.close().await<kotlin.js.JsAny>()
+            writable.write(jsContent).await<kotlin.js.JsAny?>()
+            writable.close().await<kotlin.js.JsAny?>()
             
             println("[WasmPlatform] File written successfully")
             true
@@ -582,7 +580,7 @@ class WasmPlatformServices : IPlatformServices {
     override fun getPlatformName(): String = "Web"
     
     private fun generateUUID(): String {
-        return jsGenerateUUID()
+        return Uuid.random().toString()
     }
 }
 

@@ -20,13 +20,13 @@ external interface FileSystemHandle : kotlin.js.JsAny {
 }
 
 external interface FileSystemFileHandle : FileSystemHandle {
-    fun getFile(): Promise<kotlin.js.JsAny?>
-    fun createWritable(): Promise<kotlin.js.JsAny?>
+    fun getFile(): Promise<JsFile>
+    fun createWritable(): Promise<FileSystemWritableFileStream>
 }
 
 external interface FileSystemDirectoryHandle : FileSystemHandle {
-    fun getFileHandle(name: String, options: FileSystemGetFileOptions = definedExternally): Promise<kotlin.js.JsAny?>
-    fun getDirectoryHandle(name: String, options: FileSystemGetFileOptions = definedExternally): Promise<kotlin.js.JsAny?>
+    fun getFileHandle(name: String, options: FileSystemGetFileOptions = definedExternally): Promise<FileSystemFileHandle>
+    fun getDirectoryHandle(name: String, options: FileSystemGetFileOptions = definedExternally): Promise<FileSystemDirectoryHandle>
     fun removeEntry(name: String, options: FileSystemRemoveOptions = definedExternally): Promise<kotlin.js.JsAny?>
     fun resolve(possibleDescendant: FileSystemHandle): Promise<kotlin.js.JsArray<kotlin.js.JsString>>
     fun values(): JsIterator<FileSystemHandle>
@@ -40,7 +40,7 @@ external interface FileSystemRemoveOptions {
     var recursive: Boolean?
 }
 
-external interface FileSystemWritableFileStream {
+external interface FileSystemWritableFileStream : kotlin.js.JsAny {
     fun write(data: kotlin.js.JsAny): Promise<kotlin.js.JsAny?>
     fun close(): Promise<kotlin.js.JsAny?>
     fun seek(position: Double): Promise<kotlin.js.JsAny?>
@@ -54,7 +54,7 @@ external interface JsFile : Blob {
     override fun arrayBuffer(): Promise<kotlin.js.JsAny?>
 }
 
-external interface Blob {
+external interface Blob : kotlin.js.JsAny {
     val size: Double
     val type: String
     fun slice(start: Double = definedExternally, end: Double = definedExternally, contentType: String = definedExternally): Blob
@@ -169,7 +169,7 @@ external interface JsDataView {
 // ============================================================================
 
 external interface StorageManager {
-    fun getDirectory(): Promise<kotlin.js.JsAny?>
+    fun getDirectory(): Promise<FileSystemDirectoryHandle>
     fun estimate(): Promise<kotlin.js.JsAny?>
 }
 
@@ -318,26 +318,6 @@ external interface JsIterator<T : kotlin.js.JsAny?> {
 external interface JsIteratorResult<T : kotlin.js.JsAny?> {
     val done: Boolean
     val value: T?
-}
-
-// ============================================================================
-// Emscripten Module Types
-// ============================================================================
-
-external interface EmscriptenModule {
-    fun ccall(name: String, returnType: String, argTypes: kotlin.js.JsArray<kotlin.js.JsString>, args: kotlin.js.JsArray<kotlin.js.JsAny>): kotlin.js.JsAny?
-    fun cwrap(name: String, returnType: String, argTypes: kotlin.js.JsArray<kotlin.js.JsString>): kotlin.js.JsAny
-    val FS: gov.census.cspro.platform.EmscriptenFS
-    val ERRNO_CODES: EmscriptenErrno
-}
-
-// EmscriptenFS is defined in CSProEngineModule.kt
-
-external interface EmscriptenErrno {
-    val ENOENT: Int
-    val EEXIST: Int
-    val EISDIR: Int
-    val ENOTDIR: Int
 }
 
 // ============================================================================
