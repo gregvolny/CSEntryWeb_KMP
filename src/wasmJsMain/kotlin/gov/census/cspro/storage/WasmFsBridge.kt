@@ -376,6 +376,9 @@ private external fun jsFileExistsInWasmFs(path: String): Boolean
     
     for (const part of parts) {
         currentPath += '/' + part;
+        const lowerPart = part.toLowerCase();
+        const lowerPath = currentPath.replace(new RegExp(part + '$'), lowerPart);
+        
         try {
             FS.stat(currentPath);
         } catch (e) {
@@ -383,6 +386,22 @@ private external fun jsFileExistsInWasmFs(path: String): Boolean
             try {
                 FS.mkdir(currentPath);
                 console.log('[WasmFsBridge] Created directory: ' + currentPath);
+                
+                // Create lowercase symlink if path has uppercase letters
+                if (part !== lowerPart && lowerPath !== currentPath) {
+                    try {
+                        // Check if lowercase path already exists
+                        try {
+                            FS.stat(lowerPath);
+                        } catch (statErr) {
+                            // Lowercase path doesn't exist, create symlink
+                            FS.symlink(currentPath, lowerPath);
+                            console.log('[WasmFsBridge] Created lowercase symlink: ' + lowerPath + ' -> ' + currentPath);
+                        }
+                    } catch (symlinkErr) {
+                        // Symlink failed, ignore (may already exist)
+                    }
+                }
             } catch (mkdirError) {
                 // Might already exist, ignore
             }
@@ -404,6 +423,39 @@ private external fun jsCreateWasmDirectory(path: String)
     // Write file to WASM FS
     FS.writeFile(path, uint8Array);
     console.log('[WasmFsBridge] Wrote file: ' + path + ' (' + uint8Array.length + ' bytes)');
+    
+    // Create lowercase symlink for the file if path has uppercase letters
+    const lowerPath = path.toLowerCase();
+    if (lowerPath !== path) {
+        try {
+            // Check if lowercase path already exists
+            try {
+                FS.stat(lowerPath);
+            } catch (statErr) {
+                // Ensure parent directory exists for the symlink
+                const parentDir = lowerPath.substring(0, lowerPath.lastIndexOf('/'));
+                if (parentDir) {
+                    const parts = parentDir.split('/').filter(p => p.length > 0);
+                    let currentPath = '';
+                    for (const part of parts) {
+                        currentPath += '/' + part;
+                        try {
+                            FS.stat(currentPath);
+                        } catch (e) {
+                            try {
+                                FS.mkdir(currentPath);
+                            } catch (mkErr) {}
+                        }
+                    }
+                }
+                // Create symlink
+                FS.symlink(path, lowerPath);
+                console.log('[WasmFsBridge] Created lowercase symlink: ' + lowerPath + ' -> ' + path);
+            }
+        } catch (symlinkErr) {
+            // Symlink failed, ignore
+        }
+    }
 }""")
 private external fun jsWriteFileToWasmFsInternal(path: String, contentJson: String)
 
